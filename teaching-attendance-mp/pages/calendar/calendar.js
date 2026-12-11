@@ -19,7 +19,9 @@ var BULK_WD = [
 var BULK_ST = [
   { k: 'work', label: '上班' }, { k: 'inv', label: '监考' }, { k: 'ot', label: '加班' },
   { k: 'leave', label: '请假' }, { k: 'empty', label: '空' },
-  { k: 'am', label: '只上午' }, { k: 'pm', label: '只下午' }
+  { k: 'am', label: '只上午' }, { k: 'pm', label: '只下午' },
+  /* 只改课时用：状态保持原样，别为了填课时把加班/监考刷成上班 */
+  { k: 'keep', label: '不改' }
 ];
 
 Page({
@@ -43,7 +45,10 @@ Page({
     sel: false,
     selKeys: [],
     scope: 'both',
-    clearLes: false,
+    /* 多选条里的课时：null=不改；0=清零；正数=设为该节数（和「批量设置」同一口径）
+       进入多选时置成设置页的「默认课时」，默认 4 节 */
+    selLes: null,
+    defLes: 4,
     allowWk: false,
     tipsOpen: false,
     backupTip: '',
@@ -247,6 +252,8 @@ Page({
       cells: cells,
       chips: chips,
       notes: notes,
+      /* 批量设置面板上的「默认 N 节」跟着设置页走，每次重画都重取 */
+      defLes: core.defLessonsOf(db),
       legend: [
         { k: 's-work', label: '上班' },
         { k: 's-inv', label: '监考' },
@@ -289,12 +296,12 @@ Page({
   /* ---------- 滑动选择 ---------- */
   toggleSel: function () {
     if (this.data.sel) { this.exitSel(); return; }
-    this.setData({ sel: true, selKeys: [], scope: 'both', clearLes: false, allowWk: false });
+    this.setData({ sel: true, selKeys: [], scope: 'both', selLes: core.defLessonsOf(this.db), allowWk: false });
     this.paintSel();
   },
 
   exitSel: function () {
-    this.setData({ sel: false, selKeys: [], clearLes: false, allowWk: false });
+    this.setData({ sel: false, selKeys: [], selLes: null, allowWk: false });
     this.paintSel();
   },
 
@@ -364,7 +371,7 @@ Page({
       td.active = true;
       td.add = !that._selable(td.key) || that.data.selKeys.indexOf(td.key) < 0;
       if (!that.data.sel) {
-        that.setData({ sel: true, selKeys: [], scope: 'both', clearLes: false, allowWk: false });
+        that.setData({ sel: true, selKeys: [], scope: 'both', selLes: core.defLessonsOf(that.db), allowWk: false });
         that.paintSel();
       }
       if (that._selable(td.key)) { that._slideApply([td.key]); }
@@ -400,7 +407,7 @@ Page({
         /* 横向占优但还没划够一格的一半，等下一帧，别急着丢弃 */
         if (adx < 14) { return; }
         td.moved = true;
-        this.setData({ sel: true, selKeys: [], scope: 'both', clearLes: false, allowWk: false });
+        this.setData({ sel: true, selKeys: [], scope: 'both', selLes: core.defLessonsOf(this.db), allowWk: false });
         this.paintSel();
         try { wx.vibrateShort({ type: 'light' }); } catch (err) { /* 部分机型不支持，忽略 */ }
       }
@@ -493,9 +500,14 @@ Page({
     this.setData({ scope: e.currentTarget.dataset.s || 'both' });
   },
 
-  toggleClearLes: function () {
-    this.setData({ clearLes: !this.data.clearLes });
+  /* 多选条的课时步进：口径与「批量设置」一致 ——
+     null(不改) 点 − 得 0（清零）、点 + 得 2；之后每次 ±2，夹在 0~20 */
+  stepSelLes: function (e) {
+    var d = parseInt(e.currentTarget.dataset.d, 10) * 2;
+    this.setData({ selLes: core.bulkLessonStep(this.data.selLes, d, 20) });
   },
+
+  resetSelLes: function () { this.setData({ selLes: null }); },
 
   /* 用法说明默认收起：那两段话一年看两次，不该常驻占掉半屏 */
   toggleTips: function () {
@@ -535,8 +547,9 @@ Page({
          以前默认七天全勾 + 上班，点开就「应用」等于把整月周末也记成上班。 */
       wd: [1, 2, 3, 4, 5],
       st: 'work',
-      /* null=不改课时；0=清零；正数=设为该节数 */
-      les: null,
+      /* 起始就是设置里的「默认课时」（默认 4 节）；点「还原」才回到「不改」，
+         0 = 清零，正数 = 设为该节数 */
+      les: core.defLessonsOf(this.db),
       count: 0,
       first: ''
     };
@@ -613,6 +626,11 @@ Page({
       wx.showToast({ title: '这个范围里没有可改的日期', icon: 'none' });
       return;
     }
+    /* 状态选「不改」又没设课时 = 什么都没改，直接提示，别走一遍写入和撤销 */
+    if (b.st === 'keep' && b.les === null) {
+      wx.showToast({ title: '状态和课时都没改，没什么可应用', icon: 'none' });
+      return;
+    }
     var scope = b.st === 'am' ? 'am' : (b.st === 'pm' ? 'pm' : 'both');
     var that = this;
     /* 面板等真正写入成功再关：已核对月份点了「取消」不该白填一遍 */
@@ -626,8 +644,20 @@ Page({
       wx.showToast({ title: '先点几天再套用', icon: 'none' });
       return;
     }
-    /* 连选条的「课时清零」等价于批量设 0；没勾就是 null（不改） */
-    this.applyToKeys(keys, st, this.data.scope, this.data.clearLes ? 0 : null);
+    /* 连选条的课时：null=不改，0=清零，正数=设为该节数 */
+    this.applyToKeys(keys, st, this.data.scope, this.data.selLes);
+  },
+
+  /* 只补课时、不动出勤：状态早就标好了的多选，不该为填课时把它们重刷一遍 */
+  applySelLes: function () {
+    var les = this.data.selLes;
+    if (les === null) { return; }
+    var keys = this.data.selKeys.slice();
+    if (!keys.length) {
+      wx.showToast({ title: '先点几天再套用', icon: 'none' });
+      return;
+    }
+    this.applyToKeys(keys, 'keep', this.data.scope, les);
   },
 
   /* 把一组日期整体设为某状态：scope 只在「只上午/只下午」时有意义。
@@ -659,7 +689,13 @@ Page({
         var lessonTouched = (les != null);
         var note = r ? (r.note || '') : '';
         var am, pm;
-        if (st === 'am') { am = 'work'; pm = ''; }
+        /* keep=只改课时，出勤保持现状：有记录用记录，没记录按当天默认（工作日上班）
+           取，落成显式值后画面和原来一样，不会把加班/监考顺手刷成上班 */
+        if (st === 'keep') {
+          am = r ? (r.am || '') : core.effHalf(db, k, 'am');
+          pm = r ? (r.pm || '') : core.effHalf(db, k, 'pm');
+        }
+        else if (st === 'am') { am = 'work'; pm = ''; }
         else if (st === 'pm') { am = ''; pm = 'work'; }
         else if (st === 'empty') { am = ''; pm = ''; }
         else if (scope === 'am') { am = st; pm = ''; }
@@ -677,7 +713,7 @@ Page({
         that.render();
         return false;
       }
-      that.setData({ sel: false, selKeys: [], clearLes: false, allowWk: false });
+      that.setData({ sel: false, selKeys: [], selLes: null, allowWk: false });
       that.render();
       that.showUndo('已修改 ' + keys.length + ' 天');
       return true;
@@ -744,6 +780,8 @@ Page({
         title: parseInt(k.slice(5, 7), 10) + ' 月 ' + parseInt(k.slice(8), 10) + ' 日',
         sub: sub,
         am: am, pm: pm, lessons: les, note: note, exp: exp,
+        /* 面板右上角的「默认 N 节」快捷按钮，数字跟着设置页走 */
+        defLes: core.defLessonsOf(db),
         tags: allTags.slice(0, 6),
         recentTags: allTags.slice(6),
         rid: (r && r.rid) ? r.rid : 'default',
@@ -812,11 +850,11 @@ Page({
     this._patchSheet({ 'sheet.lessons': exp });
   },
 
-  /* 课程表周次范围外仍要上课时，点一下填常用值 4 节；
+  /* 课程表周次范围外仍要上课时，点一下填设置里的默认节数（默认 4 节）；
      只是填进面板，不自动写账，和「看一眼不记」的安全网一致。 */
-  useCommon4: function () {
+  useDefLes: function () {
     if (!this.data.sheet) { return; }
-    this._patchSheet({ 'sheet.lessons': 4 });
+    this._patchSheet({ 'sheet.lessons': core.defLessonsOf(this.db) });
   },
 
   onNote: function (e) {

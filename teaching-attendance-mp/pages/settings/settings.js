@@ -29,6 +29,7 @@ Page({
     owner: '',
     baseSalary: '',
     rate: '',
+    defLessons: '4',
     rates: [],
     nightHours: '',
     nightFee: '',
@@ -74,6 +75,7 @@ Page({
       owner: s.owner || '',
       baseSalary: String(s.baseSalary || 0),
       rate: String(s.rate || 0),
+      defLessons: String(core.defLessonsOf(db)),
       /* 默认档由上面的「单价」管，这里只列附加档位 */
       rates: (s.rates || []).filter(function (r) { return r && r.id && r.id !== 'default'; })
         .map(function (r) { return { id: r.id, name: r.name || '档位', price: String(r.price || 0) }; }),
@@ -130,6 +132,23 @@ Page({
     if (!store.commit()) { this.render(); return; }
     this.render();
     wx.showToast({ title: changed ? ('当月及以后 ' + changed + ' 个月已同步') : '已保存', icon: 'none' });
+  },
+
+  /* 默认课时只影响以后改课时时的起始值，不动已记的账，所以不用同步冻结月份 */
+  setDefLessons: function (e) {
+    var raw = e.detail.value;
+    var v = parseInt(raw, 10);
+    if (!isFinite(v) || v < 0) {
+      wx.showToast({ title: '填个 0~20 的整数', icon: 'none' });
+      this.render();
+      return;
+    }
+    this.db.settings.defLessons = core.clampLessons(v, 4);
+    if (!store.commit()) { this.render(); return; }
+    this.render();
+    if (String(v) !== String(this.db.settings.defLessons)) {
+      wx.showToast({ title: '最多 20 节，已按 20 存', icon: 'none' });
+    }
   },
 
   /* ---------- 晚修监考 ---------- */

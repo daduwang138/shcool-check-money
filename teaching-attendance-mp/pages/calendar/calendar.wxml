@@ -82,7 +82,7 @@
   </view>
 
   <view class="tips" wx:if="{{tipsOpen}}">
-    <text>点格子改当天状态与课时。在日期上左右滑动、或按住一会儿，都会进入多选：划过的日期连续选中，周末自动跳过（周末有课可单点补上），选好点下方状态整片套用。</text>
+    <text>点格子改当天状态与课时。在日期上左右滑动、或按住一会儿，都会进入多选：划过的日期连续选中，周末自动跳过（周末有课可单点补上），选好点下方状态整片套用；条上的「课时」默认 {{defLes}} 节（可在「设置 → 默认课时」改），点状态按钮时一起写入，「只改课时」则只补课时、不动出勤标记。</text>
   </view>
   <view class="tips" wx:if="{{tipsOpen}}">
     <text>「批量设置」按日期范围加星期一次改多天，可以跨月，比如「9 月 1 日到 10 月 31 日、只改周三」。</text>
@@ -104,7 +104,16 @@
     <view class="sb-chip {{scope === 'am' ? 'on' : ''}}" data-s="am" bindtap="pickScope">只上午</view>
     <view class="sb-chip {{scope === 'pm' ? 'on' : ''}}" data-s="pm" bindtap="pickScope">只下午</view>
     <view class="sb-chip sb-wk {{allowWk ? 'on' : ''}}" bindtap="toggleAllowWk">含周末</view>
-    <view class="sb-chip sb-les {{clearLes ? 'on' : ''}}" bindtap="toggleClearLes">课时清零</view>
+  </view>
+  <!-- 课时：口径与「批量设置」一致 —— 不改 / 0=清零 / 正数=设为该节数。
+       平时点下面状态按钮会顺手带上课时；只想补课时不动出勤标记，点右边「只改课时」 -->
+  <view class="sb-les">
+    <text class="sb-les-l">课时</text>
+    <view class="sb-step" data-d="-1" bindtap="stepSelLes">−</view>
+    <text class="sb-les-val {{selLes === null ? 'unset' : ''}}">{{selLes === null ? '不改' : (selLes === 0 ? '清零' : selLes + ' 节')}}</text>
+    <view class="sb-step" data-d="1" bindtap="stepSelLes">＋</view>
+    <text class="sb-les-reset" wx:if="{{selLes !== null}}" bindtap="resetSelLes">不改</text>
+    <view class="sb-only" wx:if="{{selLes !== null}}" bindtap="applySelLes">只改课时</view>
   </view>
   <view class="sb-row">
     <view class="sb-b w" data-st="work" bindtap="applySel">上班</view>
@@ -157,14 +166,14 @@
   </view>
 
   <view class="field">
-    <text class="field-label">设为课时（不选就不改）</text>
+    <text class="field-label">设为课时（默认 {{defLes}} 节）</text>
     <view class="bulk-les">
       <view class="step" data-d="-1" bindtap="stepBulkLes">−</view>
       <text class="bulk-les-val {{bulk.les === null ? 'unset' : ''}}">{{bulk.les === null ? '不改' : bulk.les + ' 节'}}</text>
       <view class="step" data-d="1" bindtap="stepBulkLes">＋</view>
-      <text class="bulk-les-reset" wx:if="{{bulk.les !== null}}" bindtap="resetBulkLes">还原</text>
+      <text class="bulk-les-reset" wx:if="{{bulk.les !== null}}" bindtap="resetBulkLes">不改</text>
     </view>
-    <text class="bulk-les-hint">每次 ±2；减到 0 即清零，设了值就不再被课程表自动覆盖</text>
+    <text class="bulk-les-hint">每次 ±2；减到 0 即清零；点「不改」只改状态、课时保持原样</text>
   </view>
 
   <text class="bulk-pv">将影响 <text class="bulk-num">{{bulk.count}}</text> 天{{bulk.first ? '（' + bulk.first + ' 起）' : ''}}</text>
@@ -222,7 +231,7 @@
           </view>
           <view class="dp-quicks">
             <text class="dp-quick" wx:if="{{sheet.exp > 0}}" bindtap="useSchedule">课表 {{sheet.exp}} 节</text>
-            <text class="dp-quick" bindtap="useCommon4">常用 4 节</text>
+            <text class="dp-quick" wx:if="{{sheet.defLes > 0}}" bindtap="useDefLes">默认 {{sheet.defLes}} 节</text>
           </view>
         </view>
 

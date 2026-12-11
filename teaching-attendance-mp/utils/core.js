@@ -430,6 +430,8 @@ function blankDB() {
       /* 到手估算：每月固定扣的五险一金，默认 616，设置页可改，不按月冻结 */
       socialMonthly: NET_PAY.socialMonthly,
       enableBase: true, enableLesson: true, enableInv: true, enableOt: true, autoWork: true,
+      /* 批量填课时（多选条 / 批量设置 / 单日快捷）的起始节数，设置页可改 */
+      defLessons: 4,
       /* 课程表课时自动落账：默认开，只补当月「今天及以前」且没手填过的日子 */
       autoLessons: true,
       weekPattern: [0, 1, 1, 1, 1, 1, 0],
@@ -490,6 +492,8 @@ function normalize(db) {
     ? NET_PAY.socialMonthly : round2(socialRaw);
   /* 老备份没有这个开关时默认开；只有显式关掉才关 */
   db.settings.autoLessons = db.settings.autoLessons !== false;
+  /* 默认课时：老备份没这个字段时补 4；字符串也认，夹 0~20 */
+  db.settings.defLessons = clampLessons(db.settings.defLessons, 4);
   if (!db.months || typeof db.months !== 'object') db.months = {};
   if (!db.days || typeof db.days !== 'object') db.days = {};
   Object.keys(db.days).forEach(function (k) {
@@ -707,6 +711,19 @@ function monthBase(db, ym) {
 function monthRate(db, ym) {
   var p = db.months[ym];
   return (p && p.rate != null) ? p.rate : db.settings.rate;
+}
+
+/* 默认课时的统一收口：老备份缺字段、备份里存成字符串，都归到 0~20 的整数 */
+function clampLessons(v, fallback) {
+  var n = parseInt(v, 10);
+  if (!isFinite(n) || n < 0) { n = (fallback === undefined ? 4 : fallback); }
+  if (n > 20) { n = 20; }
+  return n;
+}
+/* 批量填课时时页面该显示的起始值 */
+function defLessonsOf(db) {
+  var s = (db && db.settings) || {};
+  return clampLessons(s.defLessons, 4);
 }
 
 /* 批量课时的步进：null 表示「不改」，点 + 从 null 起 2、点 − 从 null 起 0；
@@ -1167,7 +1184,7 @@ module.exports = {
   monthTouched: monthTouched, monthBase: monthBase, monthRate: monthRate,
   syncBaseForward: syncBaseForward, syncRateForward: syncRateForward,
   syncTierForward: syncTierForward,
-  bulkLessonStep: bulkLessonStep,
+  bulkLessonStep: bulkLessonStep, clampLessons: clampLessons, defLessonsOf: defLessonsOf,
   fillLessonsFromCourses: fillLessonsFromCourses, autoFillLessons: autoFillLessons,
   ymOf: ymOf, isYm: isYm, addMonths: addMonths, monthsBetween: monthsBetween,
   monthKeysOf: monthKeysOf, daysInMonth: daysInMonth, firstWeekdayOf: firstWeekdayOf,

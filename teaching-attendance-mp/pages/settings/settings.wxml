@@ -33,6 +33,16 @@
         disabled="{{!enableLesson}}" />
     </view>
 
+    <!-- 改课时时的起始节数：多选条、批量设置、单日面板的「默认 N 节」都用它 -->
+    <view class="row">
+      <view class="col">
+        <text class="row-label">默认课时（节）</text>
+        <text class="sub">多选与批量设置时的起始值，默认 4；改课时每次 ±2</text>
+      </view>
+      <input class="num-in {{enableLesson ? '' : 'dim'}}" type="number" value="{{defLessons}}"
+        bindblur="setDefLessons" disabled="{{!enableLesson}}" />
+    </view>
+
     <view class="rate-row" wx:for="{{rates}}" wx:key="id">
       <input class="txt-in rate-name-in" value="{{item.name}}" data-id="{{item.id}}" bindblur="setRateName"
         maxlength="8" placeholder="档位名，如晚自习" />
