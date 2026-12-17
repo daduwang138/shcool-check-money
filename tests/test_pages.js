@@ -237,6 +237,9 @@ reset();
 seedDb();
 const ncal = makePage('calendar');
 ncal.onLoad();
+/* 样例数据都在 11 月，测试不跟真实今天漂 */
+ncal.setData({ ym: '2026-11' });
+ncal.render();
 const nkey = '2026-11-06';
 ncal.openSheet(nkey);
 ok(ncal.data.sheet.nightOn === true, '有单价时面板显示晚修监考');
@@ -283,6 +286,8 @@ reset();
 seedDb();
 const bcal = makePage('calendar');
 bcal.onLoad();
+bcal.setData({ ym: '2026-11' });
+bcal.render();
 ok(bcal.data.ym === '2026-11', '批量测试固定在 2026-11', bcal.data.ym);
 
 function idxOf(pg, key) {
@@ -397,7 +402,7 @@ ok(!!bcal.data.undo, '批量套用后弹出撤销条');
 bcal.doUndo();
 ok(!current().days['2026-11-09'] && !current().days['2026-11-12'], '批量套用可整体撤销');
 
-/* 只上午 / 课时清零 */
+/* 只上午 / 课时清零（连选条的课时默认取「默认课时」，默认 4 节） */
 bcal.toggleSel();
 bcal.toggleKey('2026-11-18');
 bcal.pickScope({ currentTarget: { dataset: { s: 'am' } } });
@@ -411,8 +416,12 @@ bcal.setData({ 'sheet.lessons': 4 });
 bcal.saveSheet();
 bcal.toggleSel();
 bcal.toggleKey('2026-11-19');
-bcal.toggleClearLes();
-ok(bcal.data.clearLes === true, '「课时清零」可切换');
+ok(bcal.data.selLes === core.defLessonsOf(core.normalize(current())),
+  '进入多选时课时默认取设置里的默认节数', String(bcal.data.selLes));
+/* 默认 4 节连点两次 − 归零，等价于原来的「课时清零」 */
+bcal.stepSelLes({ currentTarget: { dataset: { d: -1 } } });
+bcal.stepSelLes({ currentTarget: { dataset: { d: -1 } } });
+ok(bcal.data.selLes === 0, '课时可减到 0 清零', String(bcal.data.selLes));
 bcal.applySel({ currentTarget: { dataset: { st: 'work' } } });
 const cl19 = current().days['2026-11-19'];
 ok(cl19.lessons === 0 && cl19.lset === true, '连课时清零后记成明确 0 节', JSON.stringify(cl19));
@@ -475,6 +484,8 @@ db2.settings.startDate = '2026-11-16';
 mem['kqzb_db_v1'] = JSON.stringify(db2);
 const bcal2 = makePage('calendar');
 bcal2.onLoad();
+bcal2.setData({ ym: '2026-11' });
+bcal2.render();
 bcal2.toggleSel();
 slide(bcal2, '2026-11-12', 6 * 48, 0);
 ok(bcal2.data.selKeys.length > 0 && bcal2.data.selKeys.every(k => k >= '2026-11-16'),
@@ -524,7 +535,8 @@ bcal3.doUndo();
 const budb = core.normalize(current());
 ok(!budb.days['2026-09-23'], '批量·跨月改动也能撤销');
 
-/* 批量课时步进：null=不改，+ 得 2 / − 得 0，之后 ±2 */
+/* 批量课时步进：默认取设置里的节数（默认 4），点「不改」后 null
+   再从 null + 得 2 / − 得 0，之后 ±2 */
 ok(core.bulkLessonStep(null, 2) === 2, '课时步进·不改时+得2');
 ok(core.bulkLessonStep(null, -2) === 0, '课时步进·不改时−得0');
 ok(core.bulkLessonStep(2, 2) === 4, '课时步进·2再加得4');
@@ -535,14 +547,15 @@ ok(core.bulkLessonStep(0, -2) === 0, '课时步进·0减不越界');
 const bcalStep = makePage('calendar');
 bcalStep.onLoad();
 bcalStep.openBulk();
+ok(bcalStep.data.bulk.les === 4, '按钮·批量打开时课时默认是4节', String(bcalStep.data.bulk.les));
 bcalStep.stepBulkLes({ currentTarget: { dataset: { d: 1 } } });
-ok(bcalStep.data.bulk.les === 2, '按钮·点一次+是2节不是1节', String(bcalStep.data.bulk.les));
+ok(bcalStep.data.bulk.les === 6, '按钮·点一次+是2节不是1节', String(bcalStep.data.bulk.les));
 bcalStep.stepBulkLes({ currentTarget: { dataset: { d: 1 } } });
-ok(bcalStep.data.bulk.les === 4, '按钮·再点一次是4节', String(bcalStep.data.bulk.les));
+ok(bcalStep.data.bulk.les === 8, '按钮·再点一次是8节', String(bcalStep.data.bulk.les));
 bcalStep.stepBulkLes({ currentTarget: { dataset: { d: -1 } } });
-ok(bcalStep.data.bulk.les === 2, '按钮·点一次−减2节', String(bcalStep.data.bulk.les));
+ok(bcalStep.data.bulk.les === 6, '按钮·点一次−减2节', String(bcalStep.data.bulk.les));
 bcalStep.resetBulkLes();
-ok(bcalStep.data.bulk.les === null, '按钮·还原回不改', String(bcalStep.data.bulk.les));
+ok(bcalStep.data.bulk.les === null, '按钮·点「不改」回到不改课时', String(bcalStep.data.bulk.les));
 bcalStep.stepBulkLes({ currentTarget: { dataset: { d: -1 } } });
 ok(bcalStep.data.bulk.les === 0, '按钮·不改时点−是0节清零', String(bcalStep.data.bulk.les));
 /* 批量设正数：这些天课时都变成 4，且算手填锁定 */
@@ -660,6 +673,8 @@ reset();
 seedDb({ days: { '2026-11-03': { am: 'work', pm: 'work', lessons: 2, note: '', upd: 1 } } });
 const sumNet = makePage('summary');
 sumNet.onLoad();
+sumNet.setData({ ym: '2026-11' });
+sumNet.render();
 const cNet = core.computeMonth(core.normalize(current()), sumNet.data.ym);
 ok(sumNet.data.social === core.fmt(616), '月度扣五险一金 616', sumNet.data.social);
 ok(sumNet.data.netTotal === core.fmt(cNet.total - 616), '估算到手 = 应发 − 616', sumNet.data.netTotal);
@@ -729,6 +744,9 @@ seedDb({
 });
 const sumC = makePage('summary');
 sumC.onLoad();
+/* 有记录的月份固定在 11 月，别让「复制核对单」跟着真实今天漂 */
+sumC.setData({ ym: '2026-11' });
+sumC.render();
 clips.length = 0;
 sumC.copySum();
 ok(clips.length === 1 &&
@@ -768,6 +786,8 @@ reset();
 seedDb({ days: { '2026-11-03': { am: 'work', pm: 'work', lessons: 2, note: '', night: 2, upd: 1 } } });
 const sumN = makePage('summary');
 sumN.onLoad();
+sumN.setData({ ym: '2026-11' });
+sumN.render();
 const nrow = sumN.data.rows.find(r => r.k === '晚修监考费');
 ok(!!nrow && nrow.v.indexOf('20.00') >= 0, '计算过程列出晚修监考费', nrow && nrow.v);
 ok(sumN.data.nightEach === '每次 2 小时 · ¥10/次', '参数卡显示只读的晚修价', sumN.data.nightEach);
@@ -920,6 +940,30 @@ set.db.settings.socialMonthly = 800;
 require(path.join(ROOT, 'utils/store.js')).commit();
 sumSocial.render();
 ok(sumSocial.data.social === core.fmt(800), '改设置后已打开月份立刻重算', sumSocial.data.social);
+
+/* 岗位津贴 / 奖金绩效：默认 0，可改；汇总页按有记录的月份计入应发 */
+ok(set.data.postAllowance === '0' && set.data.bonusPay === '0',
+  '设置页带出岗位津贴与奖金默认 0', set.data.postAllowance + '/' + set.data.bonusPay);
+set.setPostAllowance({ detail: { value: '300' } });
+set.setBonusPay({ detail: { value: '200' } });
+ok(current().settings.postAllowance === 300 && set.data.postAllowance === '300',
+  '岗位津贴可改并回显', set.data.postAllowance);
+ok(current().settings.bonusPay === 200 && set.data.bonusPay === '200',
+  '奖金绩效可改并回显', set.data.bonusPay);
+set.setPostAllowance({ detail: { value: '-1' } });
+set.setBonusPay({ detail: { value: 'abc' } });
+ok(current().settings.postAllowance === 300 && current().settings.bonusPay === 200,
+  '两项负数与乱填不改原值',
+  String(current().settings.postAllowance) + '/' + String(current().settings.bonusPay));
+const sumSub = makePage('summary');
+sumSub.onLoad();
+ok(sumSub.data.rows.some(row => row.k === '岗位津贴' && row.v.indexOf('300') >= 0),
+  '汇总页显示岗位津贴', JSON.stringify(sumSub.data.rows));
+ok(sumSub.data.rows.some(row => row.k === '奖金/绩效工资' && row.v.indexOf('200') >= 0),
+  '汇总页显示奖金绩效', JSON.stringify(sumSub.data.rows));
+const subText = core.sumText(core.computeMonth(core.normalize(current()), core.todayKey().slice(0, 7)));
+ok(subText.indexOf('⑤ 岗位津贴：300.00 元') >= 0 && subText.indexOf('⑥ 奖金/绩效工资：200.00 元') >= 0,
+  '核对单列出 ⑤ 岗位津贴与 ⑥ 奖金绩效', subText);
 
 /* 课程表页 */
 reset();
@@ -1324,6 +1368,7 @@ u6db.months['2026-11'] = { checked: true, workdays: 20, base: 8000, rate: 120 };
 mem['kqzb_db_v1'] = JSON.stringify(u6db);
 const u6 = makePage('calendar');
 u6.onLoad();
+u6.setData({ ym: '2026-11' });
 u6._checkedOk = { '2026-11': true };
 u6.clearMonth();
 ok(current().months['2026-11'].checked === false, '清空后已核对标记去掉');

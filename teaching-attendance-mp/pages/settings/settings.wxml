@@ -37,7 +37,7 @@
     <view class="row">
       <view class="col">
         <text class="row-label">默认课时（节）</text>
-        <text class="sub">多选与批量设置时的起始值，默认 4；改课时每次 ±2</text>
+        <text class="sub">批量填课时的起始值</text>
       </view>
       <input class="num-in {{enableLesson ? '' : 'dim'}}" type="number" value="{{defLessons}}"
         bindblur="setDefLessons" disabled="{{!enableLesson}}" />
@@ -70,13 +70,30 @@
     </view>
 
     <view class="row">
-      <text class="sub rate-hint">填 0 就关闭晚修录入；时长只进核对单，同一场别再勾加班</text>
+      <text class="sub rate-hint">填 0 就关闭录入；时长只进核对单</text>
+    </view>
+
+    <!-- 岗位津贴 / 奖金绩效：默认 0，有记录才计 -->
+    <view class="row">
+      <view class="col">
+        <text class="row-label">岗位津贴（元/月）</text>
+        <text class="sub">默认 0，有记录才计</text>
+      </view>
+      <input class="num-in" type="digit" value="{{postAllowance}}" bindblur="setPostAllowance" />
+    </view>
+
+    <view class="row">
+      <view class="col">
+        <text class="row-label">奖金/绩效工资（元/月）</text>
+        <text class="sub">默认 0，有记录才计</text>
+      </view>
+      <input class="num-in" type="digit" value="{{bonusPay}}" bindblur="setBonusPay" />
     </view>
 
     <view class="row">
       <view class="col">
         <text class="row-label">五险一金（元/月）</text>
-        <text class="sub">默认 616；改完全部月份重算</text>
+        <text class="sub">默认 616，改完全部重算</text>
       </view>
       <input class="num-in" type="digit" value="{{socialMonthly}}" bindblur="setSocialMonthly" />
     </view>

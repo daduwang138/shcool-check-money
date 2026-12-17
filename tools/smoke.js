@@ -58,8 +58,20 @@ const probe = `
     return m ? parseInt(m[1], 10) : 0;
   }
 
+  /* 冒烟样例写死在 2026-11，把浏览器日期钉在 11 月，再点「今天」重新定位月历 */
+  var RealDate = Date;
+  function FakeDate() {
+    if (arguments.length) return new (Function.prototype.bind.apply(RealDate, [null].concat([].slice.call(arguments))))();
+    return new RealDate('2026-11-17T12:00:00');
+  }
+  FakeDate.prototype = RealDate.prototype; FakeDate.parse = RealDate.parse; FakeDate.UTC = RealDate.UTC;
+  FakeDate.now = function () { return new RealDate('2026-11-17T12:00:00').getTime(); };
+  window.Date = FakeDate;
+
   try {
     await sleep(700);
+    var goToday = q('.go-today');
+    if (goToday) { goToday.click(); await sleep(250); }
 
     /* 1. 点日期 → 打开整屏编辑页 */
     ok('日历渲染', !!q('[data-mp-ds-key="2026-11-10"]'));
@@ -87,12 +99,12 @@ const probe = `
     q('.dp .dp-btn[data-mp-ds-d="1"]').click();
     await sleep(120);
     ok('课时步进到 2', q('.dp .dp-val').textContent.trim() === '2', q('.dp .dp-val').textContent);
-    /* 常用 4 节：点一下填 4，课程表范围外也能快速记课时 */
-    var common4 = qa('.dp .dp-quick').filter(function (e) { return e.textContent.indexOf('常用 4 节') >= 0; })[0];
-    ok('有常用4节按钮', !!common4);
+    /* 默认 4 节：点一下填设置里的默认节数（预览数据默认 4），课程表范围外也能快速记课时 */
+    var common4 = qa('.dp .dp-quick').filter(function (e) { return e.textContent.indexOf('默认 4 节') >= 0; })[0];
+    ok('有默认4节按钮', !!common4);
     if (common4) {
       common4.click(); await sleep(120);
-      ok('点常用4节填4', q('.dp .dp-val').textContent.trim() === '4', q('.dp .dp-val').textContent);
+      ok('点默认4节填4', q('.dp .dp-val').textContent.trim() === '4', q('.dp .dp-val').textContent);
       q('.dp .dp-btn[data-mp-ds-d="-1"]').click(); await sleep(100);
       ok('课时减2回到2', q('.dp .dp-val').textContent.trim() === '2', q('.dp .dp-val').textContent);
     }

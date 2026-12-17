@@ -33,6 +33,8 @@ Page({
     rates: [],
     nightHours: '',
     nightFee: '',
+    postAllowance: '0',
+    bonusPay: '0',
     socialMonthly: '',
     enableBase: true,
     enableLesson: true,
@@ -81,6 +83,8 @@ Page({
         .map(function (r) { return { id: r.id, name: r.name || '档位', price: String(r.price || 0) }; }),
       nightHours: String(s.nightHours || 0),
       nightFee: String(s.nightFee || 0),
+      postAllowance: String(s.postAllowance || 0),
+      bonusPay: String(s.bonusPay || 0),
       socialMonthly: String(s.socialMonthly == null ? spec.NET_PAY.socialMonthly : s.socialMonthly),
       enableBase: !!s.enableBase,
       enableLesson: !!s.enableLesson,
@@ -169,6 +173,22 @@ Page({
     store.commit();
     this.render();
   },
+
+  /* 岗位津贴 / 奖金绩效：默认 0；和五险一金一样不按月冻结，改完全部有记录的月份立即重算 */
+  _setMonthlyPay: function (key, raw) {
+    var v = parseFloat(raw);
+    if (!isFinite(v) || v < 0) {
+      wx.showToast({ title: '填 0 或不填就是没有这笔钱', icon: 'none' });
+      this.render();
+      return;
+    }
+    this.db.settings[key] = core.round2(v);
+    store.commit();
+    this.render();
+  },
+
+  setPostAllowance: function (e) { this._setMonthlyPay('postAllowance', e.detail.value); },
+  setBonusPay: function (e) { this._setMonthlyPay('bonusPay', e.detail.value); },
 
   /* 五险一金是估算到手的固定扣除项：不按月冻结，改完所有月份立即按新值重算 */
   setSocialMonthly: function (e) {

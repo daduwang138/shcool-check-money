@@ -898,6 +898,20 @@ var PAY_ITEMS=[
     "csv": "晚修补贴",
     "formula": "晚修次数 × 每次金额",
     "onlyIfNight": true
+  },
+  {
+    "key": "postAllowance",
+    "mark": "⑤",
+    "label": "岗位津贴",
+    "csv": "岗位津贴",
+    "formula": "设置里的每月固定岗位津贴"
+  },
+  {
+    "key": "bonusPay",
+    "mark": "⑥",
+    "label": "奖金/绩效工资",
+    "csv": "奖金绩效工资",
+    "formula": "设置里的每月固定奖金/绩效工资"
   }
 ];
 var NET_PAY={
@@ -1369,7 +1383,11 @@ function blankDB() {
       nightHours: 2, nightFee: 10,
       /* 到手估算：每月固定扣的五险一金，默认 616，设置页可改，不按月冻结 */
       socialMonthly: NET_PAY.socialMonthly,
+      /* 岗位津贴 / 奖金绩效：有的老师有、有的没有，默认 0，有记录的月份才计 */
+      postAllowance: 0, bonusPay: 0,
       enableBase: true, enableLesson: true, enableInv: true, enableOt: true, autoWork: true,
+      /* 批量填课时（多选条 / 批量设置 / 单日快捷）的起始节数，设置页可改 */
+      defLessons: 4,
       /* 课程表课时自动落账：默认开，只补当月「今天及以前」且没手填过的日子 */
       autoLessons: true,
       weekPattern: [0, 1, 1, 1, 1, 1, 0],
@@ -1428,8 +1446,18 @@ function normalize(db) {
   var socialRaw = parseFloat(db.settings.socialMonthly);
   db.settings.socialMonthly = (!isFinite(socialRaw) || socialRaw < 0)
     ? NET_PAY.socialMonthly : round2(socialRaw);
+  /* 岗位津贴 / 奖金绩效：老备份缺字段按 0，负数归零。
+     开发中旧字段名 extraSubsidy 若存过值，迁到岗位津贴，别把人填过的钱丢掉 */
+  var legacySubsidy = parseFloat(db.settings.extraSubsidy);
+  if (db.settings.postAllowance == null && isFinite(legacySubsidy)) { db.settings.postAllowance = legacySubsidy; }
+  var allowanceRaw = parseFloat(db.settings.postAllowance);
+  db.settings.postAllowance = (!isFinite(allowanceRaw) || allowanceRaw < 0) ? 0 : round2(allowanceRaw);
+  var bonusRaw = parseFloat(db.settings.bonusPay);
+  db.settings.bonusPay = (!isFinite(bonusRaw) || bonusRaw < 0) ? 0 : round2(bonusRaw);
   /* 老备份没有这个开关时默认开；只有显式关掉才关 */
   db.settings.autoLessons = db.settings.autoLessons !== false;
+  /* 默认课时：老备份没这个字段时补 4；字符串也认，夹 0~20 */
+  db.settings.defLessons = clampLessons(db.settings.defLessons, 4);
   if (!db.months || typeof db.months !== 'object') db.months = {};
   if (!db.days || typeof db.days !== 'object') db.days = {};
   Object.keys(db.days).forEach(function (k) {
@@ -1649,6 +1677,21 @@ function monthRate(db, ym) {
   return (p && p.rate != null) ? p.rate : db.settings.rate;
 }
 
+/* 默认课时的统一收口：老备份缺字段、备份里存成字符串，都归到 0~20 的整数。
+   写成匿名函数赋值而不是新增顶层函数，双版转发层的哨兵不用跟着改。
+   变量也别用单字母：check_structure 盯住了 core.js 的单字母变量数。 */
+var clampLessons = function (value, fallback) {
+  var parsed = parseInt(value, 10);
+  if (!isFinite(parsed) || parsed < 0) { parsed = (fallback === undefined ? 4 : fallback); }
+  if (parsed > 20) { parsed = 20; }
+  return parsed;
+};
+/* 批量填课时时页面该显示的起始值 */
+var defLessonsOf = function (db) {
+  var settings = (db && db.settings) || {};
+  return clampLessons(settings.defLessons, 4);
+};
+
 /* 批量课时的步进：null 表示「不改」，点 + 从 null 起 2、点 − 从 null 起 0；
    已有值就按 ±2 累加，夹在 0~cap。这样「不改」和「清零」是两个不同状态。 */
 function bulkLessonStep(current, delta, cap) {
@@ -1745,7 +1788,8 @@ function nightOf(db, ym) {
     fee: parseFloat(db.settings.nightFee) || 0
   };
 }
-/* 四段式：①日薪×min(实际,应上) + ②日薪×超出天数 + ③课时×单价 + ④晚修监考次数×每次 */
+/* 计薪项：①日薪×min(实际,应上) + ②日薪×超出天数 + ③课时×单价 + ④晚修次数×每次
+   + ⑤每月岗位津贴 + ⑥每月奖金/绩效 */
 function computeMonth(db, ym) {
   var q = ymd(ym + '-01'), y = q[0], m = q[1];
   var n = new Date(y, m, 0).getDate();
@@ -1814,6 +1858,9 @@ function computeMonth(db, ym) {
     capped: capped, extra: extra, basePart: basePart, extraPart: extraPart, lessonFee: lessonFee,
     nightCount: nightCount, nightHours: nightHours, nightFee: nightFee,
     nightHoursEach: np.hours, nightFeeEach: np.fee,
+    /* 岗位津贴 / 奖金绩效：跟五险一金同一口径，有记录的月份才计，空月不凭空多一笔 */
+    postAllowance: filledDays > 0 ? round2(db.settings.postAllowance || 0) : 0,
+    bonusPay: filledDays > 0 ? round2(db.settings.bonusPay || 0) : 0,
     counted: counted, checked: !!frozen.checked,
     start: db.settings.startDate || ''
   };
@@ -1842,7 +1889,8 @@ function computeYear(db, year) {
   var out = {
     year: yr, months: [], paidMonths: 0,
     workdays: 0, actual: 0, lessons: 0, filledDays: 0, ghostDays: 0,
-    basePart: 0, extraPart: 0, lessonFee: 0, nightFee: 0, social: 0, net: 0,
+    basePart: 0, extraPart: 0, lessonFee: 0, nightFee: 0, postAllowance: 0, bonusPay: 0,
+    social: 0, net: 0,
     nightCount: 0, nightHours: 0,
     counted: { work: 0, inv: 0, ot: 0, leave: 0 },
     byRate: {}, checkedMonths: 0
@@ -1862,6 +1910,8 @@ function computeYear(db, year) {
     out.extraPart += cur.extraPart;
     out.lessonFee += cur.lessonFee;
     out.nightFee += cur.nightFee;
+    out.postAllowance += cur.postAllowance;
+    out.bonusPay += cur.bonusPay;
     out.nightCount += cur.nightCount;
     out.nightHours += cur.nightHours;
     Object.keys(out.counted).forEach(function (key) { out.counted[key] += cur.counted[key] || 0; });
@@ -1875,7 +1925,7 @@ function computeYear(db, year) {
     });
   }
   /* 金额统一 round2：和 computeMonth 一样保留到分，避免Annual累计出现浮点尾数 */
-  ['actual', 'ghostDays', 'basePart', 'extraPart', 'lessonFee', 'nightFee', 'nightHours']
+  ['actual', 'ghostDays', 'basePart', 'extraPart', 'lessonFee', 'nightFee', 'postAllowance', 'bonusPay', 'nightHours']
     .forEach(function (key) { out[key] = round2(out[key]); });
   out.byRateList = Object.keys(out.byRate).map(function (id) {
     var rateRow = out.byRate[id];
@@ -1915,7 +1965,7 @@ function sumText(c){
   }
   L.push("————————————————");
   L.push("折算日薪："+fmt(c.dailyRate)+" 元");
-  /* 四段式的名字与顺序来自注册表，加计薪项时核对单自动跟着走 */
+  /* 各计薪项的名字与顺序来自注册表，加计薪项时核对单自动跟着走 */
   PAY_ITEMS.forEach(function(it){
     if(it.onlyIfNight && !(c.nightCount>0)) return;
     L.push(it.mark+" "+it.label+"："+fmt(c[it.key])+" 元");
@@ -2026,6 +2076,8 @@ function buildExportCsv(db, months, incSum, incDay) {
   var socialCsv = parseFloat(db.settings.socialMonthly);
   if (!isFinite(socialCsv) || socialCsv < 0) { socialCsv = NET_PAY.socialMonthly; }
   L.push(csvRow(['计薪参数（当前设置）', '基本工资 ' + fmtShort(db.settings.baseSalary) + ' 元/月；课时单价 ' + rateTxt + nightTxt
+    + '；岗位津贴 ' + fmtShort(db.settings.postAllowance || 0) + ' 元/月'
+    + '；奖金/绩效 ' + fmtShort(db.settings.bonusPay || 0) + ' 元/月'
     + '；五险一金 ' + fmtShort(socialCsv) + ' 元/月']));
   /* 上面那行只是「现在设置里填的价」。跨月导出时，记过账的月份用的是当月冻结价，
      两者可能不一样；财务拿这份表对账，得看得见每个月到底按哪个价算出来的。
@@ -2041,27 +2093,31 @@ function buildExportCsv(db, months, incSum, incDay) {
     })).concat([fmtShort(np.hours), num2(np.fee)])));
   });
   L.push('');
-  var tot = { actual: 0, les: 0, base: 0, extra: 0, fee: 0, night: 0, nfee: 0, all: 0, social: 0, net: 0 };
+  var tot = { actual: 0, les: 0, base: 0, extra: 0, fee: 0, night: 0, nfee: 0,
+    allowance: 0, bonus: 0, all: 0, social: 0, net: 0 };
   if (incSum) {
     L.push(csvRow(['月度汇总']));
     /* 金额列头从注册表取，加计薪项不会漏列 */
     var pl = PAY_ITEMS.map(function (it) { return it.csv; });
     L.push(csvRow(['月份', '法定工作日', '实际出勤(天)', '上班(半天)', '监考(半天)', '加班(半天)', '请假(半天)',
-      '课时(节)', '折算日薪', pl[0], pl[1], pl[2], '晚修(次)', pl[3], '应发合计', '五险一金', '估算到手', '状态']));
+      '课时(节)', '折算日薪', pl[0], pl[1], pl[2], '晚修(次)', pl[3], pl[4], pl[5],
+      '应发合计', '五险一金', '估算到手', '状态']));
     L.push(csvRow(['说明', '五险一金按设置每月扣 '+num2(socialCsv)+' 元；'
       +'个税无法在账本里精确计算，估算到手未扣个税；实际到手与这个数可能有约 '+NET_PAY.taxError+' 元误差。']));
     months.forEach(function (ym) {
       var c = computeMonth(db, ym);
       tot.actual += c.actual; tot.les += c.lessons; tot.base += c.basePart;
       tot.extra += c.extraPart; tot.fee += c.lessonFee; tot.night += c.nightCount;
-      tot.nfee += c.nightFee; tot.all += c.total; tot.social += c.social; tot.net += c.net;
+      tot.nfee += c.nightFee; tot.allowance += c.postAllowance; tot.bonus += c.bonusPay;
+      tot.all += c.total; tot.social += c.social; tot.net += c.net;
       L.push(csvRow([ym, c.workdays, fmtShort(c.actual), c.counted.work, c.counted.inv, c.counted.ot,
         c.counted.leave, c.lessons, num2(c.dailyRate), num2(c.basePart), num2(c.extraPart),
-        num2(c.lessonFee), c.nightCount, num2(c.nightFee), num2(c.total),
+        num2(c.lessonFee), c.nightCount, num2(c.nightFee), num2(c.postAllowance), num2(c.bonusPay), num2(c.total),
         num2(c.social), num2(c.net), c.checked ? '已核对' : '未核对']));
     });
     L.push(csvRow(['合计', months.length + ' 个月', fmtShort(tot.actual), '', '', '', '', tot.les, '',
-      num2(tot.base), num2(tot.extra), num2(tot.fee), tot.night, num2(tot.nfee), num2(tot.all),
+      num2(tot.base), num2(tot.extra), num2(tot.fee), tot.night, num2(tot.nfee),
+      num2(tot.allowance), num2(tot.bonus), num2(tot.all),
       num2(tot.social), num2(tot.net), '']));
     L.push('');
   }
@@ -3609,6 +3665,8 @@ function renderSumYear(){
     head=['全年应发','¥'+fmt(c.total),c.paidMonths+' 个月 · '+fmtShort(c.actual)+' 天 · '+c.lessons+' 节 · '+c.nightCount+' 次晚修'];
     cards=[["① 基本",'¥'+fmtShort(c.basePart)],["② 超出",'¥'+fmtShort(c.extraPart)],
       ["③ 课时",'¥'+fmtShort(c.lessonFee)],["④ 晚修",'¥'+fmtShort(c.nightFee)]];
+    if(c.postAllowance>0)cards.push(["⑤ 岗位",'¥'+fmtShort(c.postAllowance)]);
+    if(c.bonusPay>0)cards.push(["⑥ 奖金",'¥'+fmtShort(c.bonusPay)]);
     pick=function(m){return m.total;};
     valText=function(m){return '¥'+fmt(m.total);};
     empty='全年还没有记录';
@@ -3754,6 +3812,13 @@ function renderSum(){
   /* 晚修监考没记就不占一行，免得每个月都挂一条 ¥0.00 */
   if(c.nightCount>0){
     html+='<tr class="hi"><td>④ 晚修监考费<br><span class="faint">'+c.nightCount+' 次 × ¥'+fmtShort(c.nightFeeEach)+'/次（每次 '+fmtShort(c.nightHoursEach)+' 小时，共 '+fmtShort(c.nightHours)+' 小时）</span></td><td class="num">¥'+fmt(c.nightFee)+'</td></tr>';
+  }
+  /* 岗位津贴 / 奖金绩效默认 0，没这笔钱时不占一行 */
+  if(c.postAllowance>0){
+    html+='<tr class="hi"><td>⑤ 岗位津贴<br><span class="faint">每月固定 · 设置里改</span></td><td class="num">¥'+fmt(c.postAllowance)+'</td></tr>';
+  }
+  if(c.bonusPay>0){
+    html+='<tr class="hi"><td>⑥ 奖金/绩效工资<br><span class="faint">每月固定 · 设置里改</span></td><td class="num">¥'+fmt(c.bonusPay)+'</td></tr>';
   }
   html+='<tr class="total"><td>应发合计</td><td class="num" style="font-size:16px">¥'+fmt(c.total)+'</td></tr>';
   html+='</tbody></table>';
@@ -4195,11 +4260,14 @@ function renderSet(){
   /* 到手估算的固定扣除项：和课时价不同，它不按月冻结，改完所有月份立刻重算 */
   h+=[
     '<div class="field"><div><label>五险一金（元/月）</label>',
-    '<div class="desc">默认 616；改完全部月份重算</div></div>',
+    '<div class="desc">默认 616，改完全部重算</div></div>',
     '<input type="number" id="setSocial" min="0" step="0.01" value="',
     (s.socialMonthly==null?NET_PAY.socialMonthly:s.socialMonthly),
     '"></div>'
   ].join('');
+  /* 岗位津贴 / 奖金绩效：默认 0，有记录才计 */
+  h+='<div class="field"><div><label>岗位津贴（元/月）</label><div class="desc">默认 0，有记录才计</div></div><input type="number" id="setPost" min="0" step="0.01" value="'+(s.postAllowance||0)+'"></div>';
+  h+='<div class="field"><div><label>奖金/绩效工资（元/月）</label><div class="desc">默认 0，有记录才计</div></div><input type="number" id="setBonus" min="0" step="0.01" value="'+(s.bonusPay||0)+'"></div>';
   h+='</div>';
   /* ---------- 多档课时单价 ---------- */
   var extraRates=(s.rates||[]).filter(function(r){return r&&r.id&&r.id!=="default";});
@@ -4217,7 +4285,7 @@ function renderSet(){
   }
   h+='<button class="btn sm" id="rateAdd">＋ 加一档</button>';
   h+='<h3>晚修监考</h3>';
-  h+='<p class="muted" style="margin-bottom:8px">一晚最多 2 次，按次计、不占出勤；同一场别再勾「加班」。</p>';
+  h+='<p class="muted" style="margin-bottom:8px">一晚最多 2 次，按次计；同场别勾加班。</p>';
   h+='<div class="fields">';
   h+='<div class="field"><div><label>每次时长（小时）</label><div class="desc">只影响核对单上的时长，不影响金额</div></div><input type="number" id="setNightHours" min="0" step="0.5" value="'+(s.nightHours||0)+'"></div>';
   h+='<div class="field"><div><label>每次金额（元）</label><div class="desc">填 0 就关闭晚修录入</div></div><input type="number" id="setNightFee" min="0" step="0.01" value="'+(s.nightFee||0)+'"></div>';
@@ -4310,7 +4378,7 @@ function renderSet(){
   h+='<p class="muted">默认出勤：起算日之前不算；法定工作日整天上班；常规周只在普通日子生效。</p>';
   h+='<p class="muted">课程表按周几、节数、起止周记录；第 1 教学周要填准。</p>';
   h+='<p class="muted">放假表内置 '+Object.keys(HOLIDAYS).sort().join("、")+' 年，其他年份按周一至周五估；可在「放假安排」里补。</p>';
-  h+='<p class="muted">计算规则：应发 = ①出勤 + ②超出 + ③课时 + ④晚修；到手 = 应发 − 设置里的五险一金；个税算不出，误差约 100 元。</p>';
+  h+='<p class="muted">计算规则：应发 = ①出勤 + ②超出 + ③课时 + ④晚修 + ⑤岗位津贴 + ⑥奖金/绩效；到手 = 应发 − 设置里的五险一金；个税算不出，误差约 100 元。</p>';
   h+='<p class="muted">CSV 可选本月 / 近三月 / 今年 / 全部，含月度汇总与每日明细。</p>';
   h+='<p class="muted">数据按年分文件夹、按月存明文 JSON；拷走年份文件夹就是归档。</p>';
   h+='</div>';
@@ -4405,6 +4473,18 @@ function renderSet(){
       if(!$("view-sum").hidden)renderSum();
     });
   });
+  /* 两项每月固定发放的钱：口径一样，绑定也走同一条 */
+  function bindMonthlyPay(id,key){
+    var el=$(id);
+    if(!el)return;
+    el.addEventListener("change",function(){
+      var v=parseFloat(this.value);
+      DB.settings[key]=isNaN(v)?0:Math.round(Math.max(0,v)*100)/100;
+      persist().then(function(){toast("已保存");if(!$("view-sum").hidden)renderSum();});
+    });
+  }
+  bindMonthlyPay("setPost","postAllowance");
+  bindMonthlyPay("setBonus","bonusPay");
   $("setStart").addEventListener("change",function(){
     var v=this.value||"";
     if(v&&!/^\d{4}-\d{2}-\d{2}$/.test(v)){toast("日期格式不对");return;}

@@ -84,6 +84,13 @@ Page({
     if (c.nightCount > 0) {
       rows.push({ k: '晚修监考费', v: '¥' + core.fmt(c.nightFee) + '（' + c.nightCount + ' 次）', strong: false });
     }
+    /* 岗位津贴 / 奖金绩效只在真有这笔钱时占一行，默认 0 不给每个月都挂个 ¥0.00 */
+    if (c.postAllowance > 0) {
+      rows.push({ k: '岗位津贴', v: '¥' + core.fmt(c.postAllowance) + '（每月固定）', strong: false });
+    }
+    if (c.bonusPay > 0) {
+      rows.push({ k: '奖金/绩效工资', v: '¥' + core.fmt(c.bonusPay) + '（每月固定）', strong: false });
+    }
 
     /* 分了档就列出每档各多少节、什么价，否则「64 节 ¥7040」这行没人算得出来 */
     if (c.byRate && c.byRate.length > 1) {
@@ -238,6 +245,8 @@ Page({
         { k: '③ 课时', v: '¥' + core.fmtShort(c.lessonFee) },
         { k: '④ 晚修', v: '¥' + core.fmtShort(c.nightFee) }
       ];
+      if (c.postAllowance > 0) { cards.push({ k: '⑤ 岗位', v: '¥' + core.fmtShort(c.postAllowance) }); }
+      if (c.bonusPay > 0) { cards.push({ k: '⑥ 奖金', v: '¥' + core.fmtShort(c.bonusPay) }); }
       bars = makeBars(function (m) { return m.total; }, function (m) { return '¥' + core.fmt(m.total); });
       empty = '全年还没有记录';
     }

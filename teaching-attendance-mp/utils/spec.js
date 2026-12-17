@@ -58,7 +58,12 @@ var PAY_ITEMS = [
   { key: 'lessonFee', mark: '③', label: '课时费', csv: '课时费',
     formula: 'Σ(各档课时 × 该档当月冻结价)' },
   { key: 'nightFee', mark: '④', label: '晚修监考费', csv: '晚修补贴',
-    formula: '晚修次数 × 每次金额', onlyIfNight: true }
+    formula: '晚修次数 × 每次金额', onlyIfNight: true },
+  /* 每月固定发放的项目：有记录的月份才计，不按天折算；默认 0 表示没有这笔钱 */
+  { key: 'postAllowance', mark: '⑤', label: '岗位津贴', csv: '岗位津贴',
+    formula: '设置里的每月固定岗位津贴' },
+  { key: 'bonusPay', mark: '⑥', label: '奖金/绩效工资', csv: '奖金绩效工资',
+    formula: '设置里的每月固定奖金/绩效工资' }
 ];
 
 /* 到手估算：五险一金每月固定扣 616，个数税在本地算不出来。
