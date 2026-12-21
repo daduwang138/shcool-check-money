@@ -110,10 +110,20 @@ function pbkdf2(pass, salt, iter) {
 
 /* ---------------- 编解码 ---------------- */
 function utf8(str) {
-  var s = unescape(encodeURIComponent(str));
-  var b = new Uint8Array(s.length);
-  for (var i = 0; i < s.length; i++) { b[i] = s.charCodeAt(i); }
-  return b;
+  var s = String(str), out = [];
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i);
+    if (c < 0x80) { out.push(c); }
+    else if (c < 0x800) { out.push(0xc0 | (c >> 6), 0x80 | (c & 63)); }
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length &&
+      s.charCodeAt(i + 1) >= 0xdc00 && s.charCodeAt(i + 1) <= 0xdfff) {
+      var cp = 0x10000 + ((c - 0xd800) << 10) + (s.charCodeAt(++i) - 0xdc00);
+      out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 63), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
+    } else if (c >= 0xd800 && c <= 0xdfff) {
+      out.push(0xef, 0xbf, 0xbd);
+    } else { out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)); }
+  }
+  return new Uint8Array(out);
 }
 function hex(bytes) {
   var s = '';
@@ -138,18 +148,13 @@ function read() {
 }
 function isOn() { return !!read(); }
 
+/* 盐只用来让同一口令派生结果不同、防彩虹表，不承担「防本地拆库」的职责
+   （数据本身明文，见文件头边界说明）。微信没有同步的密码学随机源，
+   wx.getRandomValues 是异步回调、同步调用拿不到值，所以直接用 Math.random，
+   别写一段看起来调用了安全 API、实际永远走兜底的假代码。 */
 function randomSalt() {
   var b = new Uint8Array(16);
-  var ok = false;
-  try {
-    if (typeof wx.getRandomValues === 'function') {
-      var r = wx.getRandomValues({ length: 16 });
-      if (r && r.randomValues) { b.set(new Uint8Array(r.randomValues)); ok = true; }
-    }
-  } catch (e) { ok = false; }
-  if (!ok) {
-    for (var i = 0; i < 16; i++) { b[i] = Math.floor(Math.random() * 256); }
-  }
+  for (var i = 0; i < 16; i++) { b[i] = Math.floor(Math.random() * 256); }
   return b;
 }
 

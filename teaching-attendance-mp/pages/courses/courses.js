@@ -39,6 +39,8 @@ Page({
 
   onLoad: function () {
     this.db = store.load();
+    /* 锁着就先别画：别在跳锁屏前闪一帧课程表 */
+    if (!lock.guard()) { return; }
     this.render();
   },
 
@@ -289,10 +291,11 @@ Page({
     var text = this._impText || '';
     var dw = (this.db.term && this.db.term.defaultWeeks) || 16;
     var r = core.parseCourses(text, dw);
-    var items = r.ok.slice(0, 6).map(function (c) {
+    var items = r.ok.slice(0, 6).map(function (c, idx) {
       var parts = ['周' + (WEEKDAY[c.weekday] || '?'), c.lessons + ' 节', '第 ' + c.startWeek + '–' + c.endWeek + ' 周'];
       if (c.parity !== 'all') { parts.push(PARITY[c.parity]); }
-      return { name: c.name, desc: parts.join(' · ') };
+      /* wx:key 要用 idx，列表项里必须真有这个字段 */
+      return { idx: idx, name: c.name, desc: parts.join(' · ') };
     });
     this.setData({
       imp: {

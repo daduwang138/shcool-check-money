@@ -135,20 +135,35 @@ function deliver(path, name, text) {
   return Promise.reject(new Error('当前客户端不支持导出文件'));
 }
 
+var CANCEL_MSG = '已取消导出';
+/* 用户在系统分享/保存面板点了取消：不是失败，也不能静默改成写剪贴板（等于偷偷换了个交付方式） */
+function isCancelErr(err) {
+  var msg = String((err && (err.errMsg || err.message)) || '');
+  return /\bcancel/i.test(msg);
+}
+
 /* 返回交付方式：只有真正存成文件/发到聊天才算形成备份。
-   剪贴板兜底只是临时手段，不能被记成「已备份」，否则提醒会被错误地压掉 30 天。 */
+   剪贴板兜底只是临时手段，不能被记成「已备份」，否则提醒会被错误地压掉 30 天。
+   用户主动取消（cancel）单独返回 mode:'cancel'，不写剪贴板也不报「不支持存文件」。 */
 function exportTextEx(name, text) {
   return writeTemp(name, text).then(function (path) {
     return deliver(path, name, text);
   }).then(function (msg) {
     return { message: msg, mode: 'file' };
   }).catch(function (err) {
+    if (isCancelErr(err)) {
+      return { message: CANCEL_MSG, mode: 'cancel' };
+    }
+    var unsupported = !!(err && /不支持导出文件/.test(String(err.message || '')));
     /* 兜底：至少让人能把内容复制走 */
     return new Promise(function (resolve, reject) {
       wx.setClipboardData({
         data: text,
         success: function () {
-          resolve({ message: '已复制到剪贴板（当前客户端不支持存文件），粘贴到记事本另存即可', mode: 'clipboard' });
+          resolve({
+            message: '已复制到剪贴板（' + (unsupported ? '当前客户端不支持存文件' : '存文件没成功') + '），粘贴到记事本另存即可',
+            mode: 'clipboard'
+          });
         },
         fail: function () {
           reject(new Error('导出失败：当前客户端既不能存文件、也无法写入剪贴板。请换客户端导出，或先不要清理本机数据'));
@@ -306,6 +321,8 @@ module.exports = {
   isPC: isPC,
   platform: platform,
   exportText: exportText,
+  exportTextEx: exportTextEx,
+  CANCEL_MSG: CANCEL_MSG,
   exportBackup: exportBackup,
   backupAt: backupAt,
   backupDays: backupDays,

@@ -18,6 +18,8 @@ Page({
     ],
     year: 0,
     yearLabel: '',
+    /* 日期选择器要的是 YYYY-MM-DD，以前传「2026 年」会导致 value 非法 */
+    yearVal: '',
     ym: '',
     monLabel: '',
     total: '0.00',
@@ -162,8 +164,14 @@ Page({
      只是取不同字段展示；标签切换纯 UI，不重算、不写库。
      工资/单价参数卡只对单月有意义，年度模式一律不显示。 */
   renderYear: function () {
-    var db = this.db, year = this.data.year, tab = this.data.yearTab;
+    var db = this.db, year = parseInt(this.data.year, 10) || 0, tab = this.data.yearTab;
     var c = core.computeYear(db, year);
+    if (!c) {
+      /* 年份越界（旧数据/异常入参）时 computeYear 返回 null，别在 c.months 上抛 TypeError 把页面带崩 */
+      year = parseInt(String(this.data.ym || core.todayKey()).slice(0, 4), 10) || new Date().getFullYear();
+      this.setData({ year: year });
+      c = core.computeYear(db, year);
+    }
     var months = c.months;
 
     /* 全年事项：备注之前只有「本月事项」，找某场考试得一个月一个月翻。
@@ -256,6 +264,7 @@ Page({
     this.setData({
       yearTab: tab,
       yearLabel: year + ' 年',
+      yearVal: year + '-01-01',
       yearHead: head,
       yearCards: cards,
       yearBars: hasData ? bars : [],
@@ -263,7 +272,7 @@ Page({
       paidMonths: c.paidMonths,
       checkedMonths: c.checkedMonths,
       total: core.fmt(c.total),
-      /* 年度在「应发·总览」补一句全年估算；只扣有记录的月份，与月度口径一致 */
+      /* 年度在「应发·总览」补一句全年估算；只扣经手过的月份（有记录或已核对），与月度口径一致 */
       social: '', netTotal: '',
       netTip: tab === 'pay' && c.social > 0
         ? ('全年五险一金 ¥' + core.fmt(c.social) + ' 已扣；估算到手 ¥' + core.fmt(c.net) + '。' + NET_TIP)
@@ -304,8 +313,19 @@ Page({
     this.setData({ mode: 'month', ym: ym });
     this.render();
   },
-  prevYear: function () { this.setData({ year: this.data.year - 1 }); this.render(); },
-  nextYear: function () { this.setData({ year: this.data.year + 1 }); this.render(); },
+  prevYear: function () {
+    var v = this.data.year - 1;
+    /* 和 pickYear 一样守住 1 年下限：减到 0 会让 computeYear 返回 null */
+    if (!v || v < 1) { wx.showToast({ title: '已经是最早的年份', icon: 'none' }); return; }
+    this.setData({ year: v });
+    this.render();
+  },
+  nextYear: function () {
+    var v = this.data.year + 1;
+    if (v > 9999) { return; }
+    this.setData({ year: v });
+    this.render();
+  },
   pickYear: function (e) {
     var v = parseInt(e.detail.value, 10);
     if (!v || v < 1) { return; }
@@ -444,7 +464,9 @@ Page({
   exportPick: function () {
     var that = this;
     wx.showActionSheet({
-      itemList: ['本月', '近三个月', '今年', '全部记录'],
+      /* 第一项导出的是上方正在看的月份（data.ym），不是今天所在月份；文案直说，别写「本月」 */
+      itemList: ['当前查看月', '近三个月', '今年', '全部记录'],
+      alertText: '「当前查看月」导出上方正在看的那一月份；其余按今天所在月份算。',
       success: function (res) { that.doExport(res.tapIndex); }
     });
   },
@@ -452,9 +474,6 @@ Page({
   doExport: function (kind) {
     this._export(kind);
   },
-
-  exportMonth: function () { this._export(0); },
-  exportAll: function () { this._export(3); },
 
   _export: function (kind) {
     var db = this.db, ym = this.data.ym;

@@ -117,8 +117,8 @@
   </view>
   <view class="sb-row">
     <view class="sb-b w" data-st="work" bindtap="applySel">上班</view>
-    <view class="sb-b i" data-st="inv" bindtap="applySel">监考</view>
-    <view class="sb-b o" data-st="ot" bindtap="applySel">加班</view>
+    <view class="sb-b i" wx:if="{{enableInv}}" data-st="inv" bindtap="applySel">监考</view>
+    <view class="sb-b o" wx:if="{{enableOt}}" data-st="ot" bindtap="applySel">加班</view>
     <view class="sb-b l" data-st="leave" bindtap="applySel">请假</view>
     <view class="sb-b" data-st="empty" bindtap="applySel">空</view>
   </view>

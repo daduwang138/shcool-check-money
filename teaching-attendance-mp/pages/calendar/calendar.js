@@ -24,6 +24,21 @@ var BULK_ST = [
   { k: 'keep', label: '不改' }
 ];
 
+/* 监考/加班开关只管「记账时能不能选这个状态」，已记过的记录照常计入（与电脑版同一口径）。
+   面板、多选条、批量设置三处入口都按它过滤。 */
+function invOtOn(db, k) {
+  var s = (db && db.settings) || {};
+  if (k === 'inv') { return s.enableInv !== false; }
+  if (k === 'ot') { return s.enableOt !== false; }
+  return true;
+}
+function optsOf(db) {
+  return OPTIONS.filter(function (o) { return invOtOn(db, o.k); });
+}
+function bulkStsOf(db) {
+  return BULK_ST.filter(function (o) { return invOtOn(db, o.k); });
+}
+
 Page({
   data: {
     ym: '',
@@ -254,6 +269,11 @@ Page({
       notes: notes,
       /* 批量设置面板上的「默认 N 节」跟着设置页走，每次重画都重取 */
       defLes: core.defLessonsOf(db),
+      /* 监考/加班开关：关掉后单日面板、多选条、批量设置都不提供这两个状态 */
+      opts: optsOf(db),
+      bulkSts: bulkStsOf(db),
+      enableInv: invOtOn(db, 'inv'),
+      enableOt: invOtOn(db, 'ot'),
       legend: [
         { k: 's-work', label: '上班' },
         { k: 's-inv', label: '监考' },
@@ -540,6 +560,8 @@ Page({
   openBulk: function () {
     var ym = this.data.ym;
     var y = parseInt(ym.slice(0, 4), 10), m = parseInt(ym.slice(5, 7), 10);
+    /* 每次打开按当前设置重算可选项（设置页关掉监考/加班后不能留旧列表） */
+    this.setData({ bulkSts: bulkStsOf(this.db) });
     var b = {
       from: core.dk(y, m, 1),
       to: core.dk(y, m, core.daysInMonth(ym)),
@@ -561,7 +583,14 @@ Page({
 
   pickBulkFrom: function (e) { this._bulkPatch({ from: e.detail.value }); },
   pickBulkTo: function (e) { this._bulkPatch({ to: e.detail.value }); },
-  pickBulkSt: function (e) { this._bulkPatch({ st: e.currentTarget.dataset.st }); },
+  pickBulkSt: function (e) {
+    var st = e.currentTarget.dataset.st;
+    if ((st === 'inv' || st === 'ot') && !invOtOn(this.db, st)) {
+      wx.showToast({ title: '设置里关掉了「' + (st === 'inv' ? '监考' : '加班') + '」，不能记', icon: 'none' });
+      return;
+    }
+    this._bulkPatch({ st: st });
+  },
   /* 批量课时步进：null=不改 → + 得 2 / − 得 0，之后 ±2，夹 0~20 */
   /* 按钮传方向 ±1，这里 ×2 成实际增量（和单日 stepLesson 一致）；
      内核 bulkLessonStep 的 delta 是实际增量，两版都按这个约定 */
@@ -664,6 +693,10 @@ Page({
      les: null=不改课时，0=清零，正数=设为该节数。 */
   applyToKeys: function (keys, st, scope, les, onDone) {
     var db = this.db, that = this;
+    if ((st === 'inv' || st === 'ot') && !invOtOn(db, st)) {
+      wx.showToast({ title: '设置里关掉了「' + (st === 'inv' ? '监考' : '加班') + '」，不能记', icon: 'none' });
+      return false;
+    }
     keys = keys.filter(function (k) { return !core.preStart(db, k); });
     if (!keys.length) {
       wx.showToast({ title: '这些天都在起算日之前，没有可改的', icon: 'none' });
@@ -809,6 +842,10 @@ Page({
   pickHalf: function (e) {
     var which = e.currentTarget.dataset.which;
     var v = e.currentTarget.dataset.v || '';
+    if ((v === 'inv' || v === 'ot') && !invOtOn(this.db, v)) {
+      wx.showToast({ title: '设置里关掉了「' + (v === 'inv' ? '监考' : '加班') + '」，不能记', icon: 'none' });
+      return;
+    }
     var cur = this.data.sheet[which] || '';
     var next = (cur === v) ? '' : v;
     var patch = {};

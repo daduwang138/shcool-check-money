@@ -73,11 +73,11 @@
       <text class="sub rate-hint">填 0 就关闭录入；时长只进核对单</text>
     </view>
 
-    <!-- 岗位津贴 / 奖金绩效：默认 0，有记录才计 -->
+    <!-- 岗位津贴 / 奖金绩效：默认 0，经手过的月份才计 -->
     <view class="row">
       <view class="col">
         <text class="row-label">岗位津贴（元/月）</text>
-        <text class="sub">默认 0，有记录才计</text>
+        <text class="sub">默认 0，有记录或已核对的月份才计</text>
       </view>
       <input class="num-in" type="digit" value="{{postAllowance}}" bindblur="setPostAllowance" />
     </view>
@@ -85,7 +85,7 @@
     <view class="row">
       <view class="col">
         <text class="row-label">奖金/绩效工资（元/月）</text>
-        <text class="sub">默认 0，有记录才计</text>
+        <text class="sub">默认 0，有记录或已核对的月份才计</text>
       </view>
       <input class="num-in" type="digit" value="{{bonusPay}}" bindblur="setBonusPay" />
     </view>
@@ -93,23 +93,24 @@
     <view class="row">
       <view class="col">
         <text class="row-label">五险一金（元/月）</text>
-        <text class="sub">默认 616，改完全部重算</text>
+        <text class="sub">默认 616，有记录或已核对的月份才扣</text>
       </view>
       <input class="num-in" type="digit" value="{{socialMonthly}}" bindblur="setSocialMonthly" />
     </view>
 
+    <!-- 监考/加班：跟电脑版同一口径，开关只管记账时能不能选这个状态，已记过的照常计入 -->
     <view class="row">
       <view class="col">
-        <text class="row-label">监考计入出勤</text>
-        <text class="sub">折 0.5 天，与上班同价</text>
+        <text class="row-label">监考</text>
+        <text class="sub">开启后才能记监考；折 0.5 天，以前记过的照常算</text>
       </view>
       <switch checked="{{enableInv}}" data-key="enableInv" bindchange="toggle" color="#1B5E9B" />
     </view>
 
     <view class="row">
       <view class="col">
-        <text class="row-label">加班计入出勤</text>
-        <text class="sub">含休息日，不封顶</text>
+        <text class="row-label">加班</text>
+        <text class="sub">开启后才能记加班；含休息日，以前记过的照常算</text>
       </view>
       <switch checked="{{enableOt}}" data-key="enableOt" bindchange="toggle" color="#1B5E9B" />
     </view>
@@ -184,13 +185,13 @@
     </view>
   </view>
 
-  <!-- 口令锁默认不占位置；已经开启过的仍显示，避免找不到关闭入口 -->
+  <!-- 口令锁默认不占整张卡片：未开启时只在数据卡里留一行入口，开启过才显示整张卡片（保留关闭/修改入口） -->
   <view class="card" wx:if="{{lockOn}}">
     <text class="card-title">口令锁</text>
     <view class="row">
       <view class="col">
         <text class="row-label">打开时验证口令</text>
-        <text class="sub">{{lockOn ? '已开启 · 切后台 5 分钟重输' : '未开启'}}</text>
+        <text class="sub">已开启 · 切后台 5 分钟重输</text>
       </view>
       <switch checked="{{lockOn}}" bindchange="toggleLock" color="#1B5E9B" />
     </view>
@@ -199,7 +200,7 @@
       <text class="arrow">›</text>
     </view>
     <view class="data-tips">
-      <text>本机校验，忘记无法找回；数据明文，靠手机锁屏保护。</text>
+      <text>本机校验，忘记无法找回；数据明文，只防误看，不防导出。</text>
     </view>
   </view>
 
@@ -212,6 +213,13 @@
     <view class="row">
       <text class="row-label">存放位置</text>
       <text class="row-value">本机微信存储</text>
+    </view>
+    <view class="row" wx:if="{{!lockOn}}" bindtap="openLock">
+      <view class="col">
+        <text class="row-label">口令锁</text>
+        <text class="sub">未开启 · 开启后打开本小程序需输入口令</text>
+      </view>
+      <text class="arrow">›</text>
     </view>
     <view class="data-tips">
       <text>只存本机，不上传；换设备靠导出 / 导入 JSON。</text>

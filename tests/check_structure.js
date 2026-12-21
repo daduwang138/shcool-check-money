@@ -171,9 +171,33 @@ if (mpCal.indexOf('年历总览') >= 0 || mpSettings.indexOf('年历总览') >= 
   || htmlSrc.indexOf('>年历总览<') >= 0) {
   bad.push('还有用户可见的「年历总览」旧名');
 }
-/* 口令锁未开启时不占设置页位置；开启过的仍要留关闭入口 */
+/* 口令锁未开启时不占设置页位置；开启过的仍要留关闭入口。
+   但隐藏整张卡片时数据卡里必须留「开启」入口——上一次精简只做了隐藏，把首次开启入口也藏没了 */
 if (mpSettings.indexOf('wx:if="{{lockOn}}"') < 0 || htmlSrc.indexOf('if(META.pass){') < 0) {
   bad.push('口令锁卡片没有按「已开启才显示」隐藏');
+}
+if (mpSettings.indexOf('bindtap="openLock"') < 0 || htmlSrc.indexOf('if(!META.pass)') < 0) {
+  bad.push('口令锁未开启时缺少开启入口（小程序数据卡 openLock / 电脑版 if(!META.pass)）');
+}
+/* 忘记口令导出备份没验证口令，必须把「明文、只防误看」摆到明面上 */
+if (fs.readFileSync(path.join(PAGES, 'lock', 'lock.js'), 'utf8').indexOf('alertText') < 0) {
+  bad.push('忘记口令时导出备份的提示没写明「明文备份、口令锁只防误看」');
+}
+/* 1.2.6 回归哨兵：监考/加班开关挡在记账入口；年度 picker 值合法；休息日角标有样式；课程预览 key 有字段 */
+if (mpCal.indexOf('wx:if="{{enableInv}}"') < 0 || mpCal.indexOf('wx:if="{{enableOt}}"') < 0) {
+  bad.push('多选条没按监考/加班开关过滤状态按钮');
+}
+const calJsCheck = fs.readFileSync(path.join(PAGES, 'calendar', 'calendar.js'), 'utf8');
+if (calJsCheck.indexOf('optsOf(db)') < 0 || calJsCheck.indexOf('bulkStsOf(db)') < 0) {
+  bad.push('记账页没用开关过滤单日面板 / 批量设置状态');
+}
+if (fs.readFileSync(path.join(PAGES, 'calendar', 'calendar.wxss'), 'utf8').indexOf('.cd-rest') < 0) {
+  bad.push('calendar.wxss 缺少休息日角标 .cd-rest 样式');
+}
+if (mpSum.indexOf('value="{{yearVal}}"') < 0) bad.push('年份选择器 value 应传 YYYY-MM-DD（yearVal）');
+if (fs.readFileSync(path.join(PAGES, 'courses', 'courses.wxml'), 'utf8').indexOf('wx:key="idx"') >= 0 &&
+  fs.readFileSync(path.join(PAGES, 'courses', 'courses.js'), 'utf8').indexOf('idx: idx') < 0) {
+  bad.push('课程预览 wx:key="idx" 但列表项没有 idx 字段');
 }
 
 /* 两处都叫「基本工资」却显示不同数字，是用户反复困惑的根源。

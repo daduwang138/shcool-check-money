@@ -299,6 +299,13 @@
   color: #6F6A60;
 }
 
+/* 休息日角标：和 .cell.rest 同一套暖灰，之前输出 cd-rest 却没有对应样式 */
+.cd-rest {
+  border-color: #EEECE4;
+  background: #FBFAF6;
+  color: #8A8377;
+}
+
 .halves {
   display: flex;
   margin-top: 7rpx;

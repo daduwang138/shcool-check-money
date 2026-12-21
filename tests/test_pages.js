@@ -153,7 +153,8 @@ const before = core.computeMonth(core.normalize(current()), cal.data.ym);
 cal.fillCourse();
 const after = core.computeMonth(core.normalize(current()), cal.data.ym);
 ok(after.lessons > 0, '按课程表填入了课时', after.lessons + ' 节');
-ok(after.actual === before.actual, '填空课时没有破坏出勤天数', before.actual + ' → ' + after.actual);
+/* 空白月填课时后首次「经手」，按默认全勤整月出勤应当是全勤天数 */
+ok(after.actual === after.workdays, '填空课时后整月出勤仍是全勤', after.actual + ' / ' + after.workdays);
 
 /* 撤销：填课时后撤销，应回到填之前 */
 cal.doUndo();
@@ -1209,10 +1210,25 @@ const st = makePage('settings');
 st.onLoad();
 ok(st.data.lockOn === false, '默认没有口令');
 
+/* 口令锁卡片在未开启时不占位置，但数据卡里必须留「开启」入口，否则首次根本开不了锁 */
+ok(typeof st.openLock === 'function', '未开启时设置页有口令锁入口');
+navigated = [];
+st.openLock();
+ok(navigated.join(',') === '/pages/pass/pass?mode=set', '口令锁入口跳到设置口令页', navigated.join(','));
+
 /* 开关只是跳转，不再用明文弹窗收口令 */
+navigated = [];
 st.toggleLock({ detail: { value: true } });
 ok(navigated.join(',') === '/pages/pass/pass?mode=set', '打开开关跳到密码页', navigated.join(','));
 ok(st.data.lockOn === false, '没设成之前开关弹回关闭');
+
+/* 口令派生与 Node 自带 crypto 逐字节一致（utf8 手写编码，覆盖中文与 emoji 代理对） */
+const nodeCrypto = require('crypto');
+ok(lock.sha256Hex('中文😀abc') === nodeCrypto.createHash('sha256').update('中文😀abc', 'utf8').digest('hex'),
+  '口令锁·SHA-256 中文与 emoji 与 Node 一致');
+ok(lock.pbkdf2Hex('口令🔒', '00112233445566778899aabbccddeeff', 2) ===
+  nodeCrypto.pbkdf2Sync(Buffer.from('口令🔒', 'utf8'), Buffer.from('00112233445566778899aabbccddeeff', 'hex'), 2, 32, 'sha256').toString('hex'),
+  '口令锁·PBKDF2 中文与 Node 一致');
 
 let ps = makePage('pass');
 ps.onLoad({ mode: 'set' });
@@ -2097,19 +2113,141 @@ lock.clear();
     JSON.stringify(restoreCal._undo));
 }
 
+/* ================= 1.2.6 整改回归 ================= */
+{
+  const curYm = core.todayKey().slice(0, 7);
+  const nextYm = core.addMonths(curYm, 1);
+
+  /* 监考/加班开关＝录入门禁：面板、批量、applyToKeys 都不提供；已记过的照常计入 */
+  reset();
+  const dbGate = seedDb();
+  dbGate.settings.enableInv = false;
+  mem['kqzb_db_v1'] = JSON.stringify(core.normalize(dbGate));
+  const calGate = makePage('calendar');
+  calGate.onLoad();
+  ok(!calGate.data.opts.some(o => o.k === 'inv') && calGate.data.opts.some(o => o.k === 'ot'),
+    '监考开关关闭·单日面板不提供监考');
+  ok(!calGate.data.bulkSts.some(o => o.k === 'inv') && calGate.data.bulkSts.some(o => o.k === 'ot'),
+    '监考开关关闭·批量设置不提供监考');
+  calGate.openSheet(core.todayKey());
+  calGate.pickHalf({ currentTarget: { dataset: { which: 'am', v: 'inv' } } });
+  ok(calGate.data.sheet.am === 'work', '监考开关关闭·pickHalf 拒绝记监考', String(calGate.data.sheet.am));
+  calGate.closeSheet();
+  ok(calGate.applyToKeys([core.todayKey()], 'inv', 'both', null) === false, '监考开关关闭·批量套用拒绝记监考');
+  ok(calGate.applyToKeys([core.todayKey()], 'ot', 'both', null) === true, '加班开关打开·照常可记加班');
+
+  /* 删档位：提示照实说（旧账读冻结快照，价格不变） */
+  reset();
+  const dbT = seedDb();
+  dbT.settings.rates = [{ id: 'default', name: '正课', price: 120 }, { id: 'eve', name: '晚自习', price: 100 }];
+  dbT.months = { '2026-11': { workdays: 21, base: 8000, rate: 120, rates: { eve: 100 } } };
+  dbT.days = { '2026-11-02': { am: 'work', pm: 'work', lessons: 2, rid: 'eve', note: '', lset: true, upd: 1 } };
+  mem['kqzb_db_v1'] = JSON.stringify(core.normalize(dbT));
+  const setDel = makePage('settings');
+  setDel.onLoad();
+  const modalBeforeDel = modals.length;
+  setDel.delRate({ currentTarget: { dataset: { id: 'eve' } } });
+  const delMsg = modals[modals.length - 1] || '';
+  ok(modals.length === modalBeforeDel + 1 && /按当时价照常算/.test(delMsg) && !/改按/.test(delMsg),
+    '删档位·提示照实说旧账按冻结价', delMsg);
+  ok(core.computeMonth(core.normalize(current()), '2026-11').lessonFee === 200, '删档位·已记月份仍按冻结价算');
+
+  /* 晚修改价/时长：设置页动作同步当月及以后，历史与已核对不动 */
+  reset();
+  const dbN = core.blankDB();
+  dbN.savedAt = 1;
+  dbN.settings.nightFee = 10; dbN.settings.nightHours = 2;
+  dbN.months = {
+    '2025-01': { night: { fee: 10, hours: 2 } },
+    [curYm]: { night: { fee: 10, hours: 2 } },
+    [nextYm]: { night: { fee: 10, hours: 2 }, checked: true }
+  };
+  mem['kqzb_db_v1'] = JSON.stringify(core.normalize(dbN));
+  const setN = makePage('settings');
+  setN.onLoad();
+  setN.setNightFee({ detail: { value: '15' } });
+  let dbNow = current();
+  ok(dbNow.settings.nightFee === 15 && dbNow.months[curYm].night.fee === 15, '晚修改金额·同步当月');
+  ok(dbNow.months['2025-01'].night.fee === 10 && dbNow.months[nextYm].night.fee === 10,
+    '晚修改金额·历史与已核对月不动');
+  setN.setNightHours({ detail: { value: '3' } });
+  dbNow = current();
+  ok(dbNow.settings.nightHours === 3 && dbNow.months[curYm].night.hours === 3 &&
+    dbNow.months['2025-01'].night.hours === 2, '晚修改时长·只同步当月未核对月');
+
+  /* 年度页：picker value 合法、上一年不越界、空白年不虚报 */
+  reset();
+  seedDb();
+  const spY = makePage('summary');
+  spY.onLoad();
+  spY.setData({ mode: 'year', year: 2027 });
+  spY.render();
+  ok(spY.data.yearVal === '2027-01-01', '年度页·picker value 用 YYYY-MM-DD', String(spY.data.yearVal));
+  ok(spY.data.total === '0.00' && spY.data.paidMonths === 0 && /还没有记录/.test(spY.data.yearEmpty || ''),
+    '年度页·没记过账的年份不虚报', JSON.stringify([spY.data.total, spY.data.paidMonths, spY.data.yearEmpty]));
+  spY.setData({ year: 1 });
+  spY.render();
+  ok(spY.data.yearLabel === '1 年', '年度页·年份 1 渲染不崩', String(spY.data.yearLabel));
+  toasts = [];
+  spY.prevYear();
+  ok(spY.data.year === 1 && toasts.some(t => /最早/.test(t)), '年度页·上一年守住 1 年下限', String(spY.data.year));
+
+  /* 导出菜单文案：「本月」改为「当前查看月」并说明口径 */
+  let sheetOpt = null;
+  const origSheet = global.wx.showActionSheet;
+  global.wx.showActionSheet = function (o) { sheetOpt = o; };
+  spY.exportPick();
+  global.wx.showActionSheet = origSheet;
+  ok(sheetOpt && sheetOpt.itemList[0] === '当前查看月' && /上方正在看/.test(sheetOpt.alertText || ''),
+    '导出·菜单第一项写明是当前查看月', JSON.stringify(sheetOpt && sheetOpt.itemList));
+
+  /* 空月汇总：未记账月份不虚报应发 */
+  reset();
+  seedDb();
+  const spE = makePage('summary');
+  spE.onLoad();
+  ok(spE.data.total === '0.00' && spE.data.dayCount === 0, '空月·未记账月份应发为 0', spE.data.total);
+
+  /* 放假页只读渲染不建 holidays 空壳；课程表/放假页锁着先跳锁屏 */
+  reset();
+  seedDb();
+  const holPage = makePage('holiday');
+  holPage.onLoad();
+  ok(holPage.db.settings.holidays === undefined, '放假页·只读渲染不往库里建 holidays 空壳');
+  const lockMod = require(path.join(ROOT, 'utils/lock.js'));
+  lockMod.clear();
+  lockMod.setPass('abcd');
+  lockMod.lockNow();
+  const relaunchBefore = relaunched.length;
+  const cg = makePage('courses'); cg.onLoad();
+  const hg = makePage('holiday'); hg.onLoad();
+  ok(relaunched.slice(relaunchBefore).filter(u => /pages\/lock\/lock/.test(u)).length === 2,
+    '锁屏·课程表与放假页 onLoad 也要先拦', relaunched.slice(relaunchBefore).join(','));
+  lockMod.clear();
+}
+
 /* 备份交付判定是异步 Promise，放在最后单独断言 */
 Promise.resolve().then(function () {
   reset();
   const stBackup = require(path.join(ROOT, 'utils/store.js'));
   const origShare = global.wx.shareFileMessage;
-  global.wx.shareFileMessage = function (o) { if (o.fail) { o.fail(new Error('cancel')); } };
+  const clipsBefore = clips.length;
+  /* 用户在系统面板点取消：不能偷偷改成写剪贴板，也不算已备份 */
+  global.wx.shareFileMessage = function (o) { if (o.fail) { o.fail({ errMsg: 'shareFileMessage:fail cancel' }); } };
   return stBackup.exportBackup(stBackup.load()).then(function (msg) {
+    ok(msg === '已取消导出', '备份·用户取消分享不冒充剪贴板兜底', msg);
+    ok(clips.length === clipsBefore, '备份·取消导出不写剪贴板');
+    ok(stBackup.backupAt() === 0, '备份·取消导出不算已备份');
+    /* 真正的失败（非取消）才走剪贴板兜底 */
+    global.wx.shareFileMessage = function (o) { if (o.fail) { o.fail({ errMsg: 'shareFileMessage:fail system error' }); } };
+    return stBackup.exportBackup(stBackup.load());
+  }).then(function (msg) {
     global.wx.shareFileMessage = origShare;
     ok(/剪贴板/.test(msg), '备份·文件失败时仍给出剪贴板兜底文案', msg);
     ok(stBackup.backupAt() === 0, '备份·复制剪贴板不算已备份，提醒保持开启');
   }, function (err) {
     global.wx.shareFileMessage = origShare;
-    ok(false, '备份·剪贴板兜底不应 reject', String(err && err.message));
+    ok(false, '备份·兜底不应 reject', String(err && err.message));
   });
 }).then(function () {
   console.log('\n通过 ' + pass + ' 项，失败 ' + fail + ' 项');

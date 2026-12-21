@@ -37,9 +37,10 @@ Page({
   },
 
   onLoad: function () {
-    var y = new Date().getFullYear();
     this.db = store.load();
-    this.setYear(y);
+    /* 锁着就先别画：别在跳锁屏前闪一帧数据 */
+    if (!lock.guard()) { return; }
+    this.setYear(new Date().getFullYear());
   },
 
   onShow: function () {

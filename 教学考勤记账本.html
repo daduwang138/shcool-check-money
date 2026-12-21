@@ -1042,6 +1042,14 @@ function fmt(n) {
 }
 function sl(v) { return STATES[v] || STATES['']; }
 
+/* 真日期校验：光看 YYYY-MM-DD 格式不够，2027-02-30 / 2027-13-40 这种不存在的日子要挡掉。
+   匿名函数赋值，不新增顶层函数，双版转发层的哨兵不用跟着改。 */
+var validYmd = function (dateStr) {
+  if (typeof dateStr !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) { return false; }
+  var parts = ymd(dateStr), date = new Date(parts[0], parts[1] - 1, parts[2]);
+  return date.getFullYear() === parts[0] && date.getMonth() + 1 === parts[1] && date.getDate() === parts[2];
+};
+
 /* ---------- 法定工作日 ----------
    节假日来源三层，越靠前越优先：
    1. db.settings.holidays[年] —— 用户自己填的（国务院没公布前、或学校校历不同）
@@ -1091,26 +1099,36 @@ function isHoliday(key, db) {
 /* ---------- 自定义放假安排 ----------
    存 db.settings.holidays[年] = { off: [[起, 止], ...], work: [[起, 止], ...] }
    和内置表同构（段数组），所以判定可以直接复用 inSpan，展示时也能整段删。 */
+/* 只读：拿这年自己填的假期。没有就返回空结构，不往库里建空壳——
+   渲染、导出、算天数都不能顺手改库；新增/删除时由 writeHoliday 显式建表。 */
 function holidayOf(db, y) {
-  if (!db.settings.holidays) { db.settings.holidays = {}; }
-  var e = db.settings.holidays[y];
-  if (!e) { e = db.settings.holidays[y] = { off: [], work: [] }; }
-  if (!e.off) { e.off = []; }
-  if (!e.work) { e.work = []; }
-  return e;
+  var stored = (db && db.settings && db.settings.holidays) || {};
+  var e = stored[y];
+  if (!e || typeof e !== 'object') { return { off: [], work: [] }; }
+  return { off: Array.isArray(e.off) ? e.off : [], work: Array.isArray(e.work) ? e.work : [] };
 }
+var writeHoliday = function (db, y) {
+  if (!db.settings.holidays) { db.settings.holidays = {}; }
+  var entry = db.settings.holidays[y];
+  if (!entry) { entry = db.settings.holidays[y] = { off: [], work: [] }; }
+  if (!entry.off) { entry.off = []; }
+  if (!entry.work) { entry.work = []; }
+  return entry;
+};
 function addHolidaySpan(db, y, kind, from, to) {
   if (!from) { return false; }
   if (!to) { to = from; }
   if (to < from) { var t = from; from = to; to = t; }
-  var e = holidayOf(db, y);
+  var e = writeHoliday(db, y);
   var arr = kind === 'work' ? e.work : e.off;
   arr.push([from, to]);
   arr.sort(function (a, b) { return a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0); });
   return true;
 }
 function delHolidaySpan(db, y, kind, idx) {
-  var e = holidayOf(db, y);
+  var stored = db.settings.holidays && db.settings.holidays[y];
+  if (!stored) { return false; }
+  var e = writeHoliday(db, y);
   var arr = kind === 'work' ? e.work : e.off;
   if (idx < 0 || idx >= arr.length) { return false; }
   arr.splice(idx, 1);
@@ -1149,7 +1167,7 @@ function parseHolidayJson(raw, wantYear) {
   var off = [], work = [], skipped = 0;
   for (var i = 0; i < o.days.length; i++) {
     var d = o.days[i] || {}, k = String(d.date || '');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) { skipped++; continue; }
+    if (!validYmd(k)) { skipped++; continue; }
     if (wantYear && ymd(k)[0] !== wantYear) { skipped++; continue; }
     (d.isOffDay ? off : work).push(k);
   }
@@ -1191,7 +1209,7 @@ function parseHolidayPacket(raw, wantYear) {
       var s = arr[i];
       if (!s || s.length < 2) { bad++; continue; }
       var from = String(s[0] || ''), to = String(s[1] || '');
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) { bad++; continue; }
+      if (!validYmd(from) || !validYmd(to)) { bad++; continue; }
       if (from > to) { var t = from; from = to; to = t; }
       if (ymd(from)[0] !== y || ymd(to)[0] !== y) { bad++; continue; }
       into.push([from, to]);
@@ -1383,7 +1401,7 @@ function blankDB() {
       nightHours: 2, nightFee: 10,
       /* 到手估算：每月固定扣的五险一金，默认 616，设置页可改，不按月冻结 */
       socialMonthly: NET_PAY.socialMonthly,
-      /* 岗位津贴 / 奖金绩效：有的老师有、有的没有，默认 0，有记录的月份才计 */
+      /* 岗位津贴 / 奖金绩效：有的老师有、有的没有，默认 0，经手过的月份才计 */
       postAllowance: 0, bonusPay: 0,
       enableBase: true, enableLesson: true, enableInv: true, enableOt: true, autoWork: true,
       /* 批量填课时（多选条 / 批量设置 / 单日快捷）的起始节数，设置页可改 */
@@ -1471,7 +1489,8 @@ function normalize(db) {
   db.term = Object.assign(b.term, db.term || {});
   if (!validDate(db.term.start)) db.term.start = '';
   if (!Array.isArray(db.courses)) db.courses = [];
-  db.courses = db.courses.map(function (c) {
+  /* 备份里混进 null / 字符串时直接扔掉，别让 c.id 抛异常把整个页面带崩 */
+  db.courses = db.courses.filter(function (c) { return c && typeof c === 'object'; }).map(function (c) {
     var days = courseDays(c);
     if (!days.length) { days = [1]; }
     return {
@@ -1704,7 +1723,8 @@ function bulkLessonStep(current, delta, cap) {
 }
 
 /* 改基本工资时，把「当前自然月及以后」已冻结的 base 同步成新值。
-   历史月份保持原冻结值不动（改价不追溯的边界）；没冻结的月份本来就跟设置走，不用动。
+   历史月份保持原冻结值不动（改价不追溯的边界）；已标记核对的月份是定稿，也不动
+   （要改得去汇总页解除核对，或手动改本月参数）；没冻结的月份本来就跟设置走，不用动。
    返回改了几个月，给页面提示用。今天可传入便于测试，默认取系统当天。 */
 function syncBaseForward(db, value, today) {
   var cur = String(today || todayKey()).slice(0, 7);
@@ -1712,7 +1732,7 @@ function syncBaseForward(db, value, today) {
   Object.keys((db && db.months) || {}).forEach(function (ym) {
     if (ym < cur) { return; }
     var params = db.months[ym];
-    if (!params || params.base == null || params.base === value) { return; }
+    if (!params || params.checked || params.base == null || params.base === value) { return; }
     params.base = value;
     changed++;
   });
@@ -1720,7 +1740,7 @@ function syncBaseForward(db, value, today) {
 }
 
 /* 课时单价（默认档「正课」）与基本工资同一条规则：记过账的月份冻着当时的价，
-   改设置只往下同步，不回头改旧账。
+   改设置只往下同步，不回头改旧账；已核对的月份同样不动。
    少了这一步，「单价改成 30」只对没记过账的月份生效：当月明明记了 80 节课，
    仍按老价（常常是 0）算，看着就像算错了。 */
 function syncRateForward(db, value, today) {
@@ -1729,14 +1749,14 @@ function syncRateForward(db, value, today) {
   Object.keys((db && db.months) || {}).forEach(function (ym) {
     if (ym < cur) { return; }
     var params = db.months[ym];
-    if (!params || params.rate == null || params.rate === value) { return; }
+    if (!params || params.checked || params.rate == null || params.rate === value) { return; }
     params.rate = value;
     changed++;
   });
   return changed;
 }
 
-/* 附加档位（晚自习、代课…）的当月快照 rates[id] 同理 */
+/* 附加档位（晚自习、代课…）的当月快照 rates[id] 同理，已核对的月份不动 */
 function syncTierForward(db, id, value, today) {
   if (!id || id === 'default') { return syncRateForward(db, value, today); }
   var cur = String(today || todayKey()).slice(0, 7);
@@ -1744,9 +1764,34 @@ function syncTierForward(db, id, value, today) {
   Object.keys((db && db.months) || {}).forEach(function (ym) {
     if (ym < cur) { return; }
     var params = db.months[ym];
-    if (!params || !params.rates || params.rates[id] == null || params.rates[id] === value) { return; }
+    if (!params || params.checked || !params.rates || params.rates[id] == null || params.rates[id] === value) { return; }
     params.rates[id] = value;
     changed++;
+  });
+  return changed;
+}
+
+/* 晚修监考每次时长 / 金额：与基本工资、课时单价同一条规则——
+   当月（自然月）及以后已冻结的月份跟着改，更早的月份保持原价；已核对的月份不动。
+   fee / hours 传 null 表示不改那一项（改时长只传 hours，改金额只传 fee）。
+   返回改了几个月，给页面提示用。 */
+function syncNightForward(db, fee, hours, today) {
+  var cur = String(today || todayKey()).slice(0, 7);
+  var newFee = fee == null ? null : parseFloat(fee);
+  var newHours = hours == null ? null : parseFloat(hours);
+  var changed = 0;
+  Object.keys((db && db.months) || {}).forEach(function (ym) {
+    if (ym < cur) { return; }
+    var params = db.months[ym];
+    if (!params || params.checked || !params.night) { return; }
+    var dirty = false;
+    if (newFee != null && isFinite(newFee) && parseFloat(params.night.fee) !== newFee) {
+      params.night.fee = newFee; dirty = true;
+    }
+    if (newHours != null && isFinite(newHours) && parseFloat(params.night.hours) !== newHours) {
+      params.night.hours = newHours; dirty = true;
+    }
+    if (dirty) { changed++; }
   });
   return changed;
 }
@@ -1825,6 +1870,17 @@ function computeMonth(db, ym) {
   }
   /* 纯读：算工资、导出、复制核对单都不许顺手把当月参数冻上 */
   var frozen = (db.months || {})[ym] || {};
+  /* 「这月算不算数」的统一口径：有日记录，或已标记核对。
+     没经手过的月份只有默认推算的全勤，不产生工资、出勤、津贴和五险一金——
+     否则年度里还没到的月份、刚装软件时的空白月都会凭空多出几个月工资，
+     而 ⑤⑥ 与五险一金又按 filledDays>0 归零，口径互相打架。
+     经手过的月份里，默认推算的全勤照常帮 ① 基本工资兜底。 */
+  var hasBook = filledDays > 0 || !!frozen.checked;
+  if (!hasBook) {
+    half = 0;
+    ghostHalf = 0;
+    counted = { work: 0, inv: 0, ot: 0, leave: 0 };
+  }
   var workdays = (frozen.workdays != null) ? frozen.workdays : autoWorkdays(y, m, db);
   var base = db.settings.enableBase ? (monthBase(db, ym) || 0) : 0;
   var rate = db.settings.enableLesson ? (monthRate(db, ym) || 0) : 0;
@@ -1858,9 +1914,9 @@ function computeMonth(db, ym) {
     capped: capped, extra: extra, basePart: basePart, extraPart: extraPart, lessonFee: lessonFee,
     nightCount: nightCount, nightHours: nightHours, nightFee: nightFee,
     nightHoursEach: np.hours, nightFeeEach: np.fee,
-    /* 岗位津贴 / 奖金绩效：跟五险一金同一口径，有记录的月份才计，空月不凭空多一笔 */
-    postAllowance: filledDays > 0 ? round2(db.settings.postAllowance || 0) : 0,
-    bonusPay: filledDays > 0 ? round2(db.settings.bonusPay || 0) : 0,
+    /* 岗位津贴 / 奖金绩效：跟五险一金同一口径，经手过的月份才计，空月不凭空多一笔 */
+    postAllowance: hasBook ? round2(db.settings.postAllowance || 0) : 0,
+    bonusPay: hasBook ? round2(db.settings.bonusPay || 0) : 0,
     counted: counted, checked: !!frozen.checked,
     start: db.settings.startDate || ''
   };
@@ -1870,11 +1926,11 @@ function computeMonth(db, ym) {
     return sum + (out[it.key] || 0);
   }, 0));
   /* 到手估算：五险一金按设置页当前值扣，个税本地算不出来。
-     没记过账的月份不扣，空月不会凭空出现负的估算到手；
+     没经手过的月份不扣，空月不会凭空出现负的估算到手；
      不按月冻结，改设置后所有月份立刻跟着变。 */
   var socialEach = parseFloat(db.settings.socialMonthly);
   if (!isFinite(socialEach) || socialEach < 0) { socialEach = NET_PAY.socialMonthly; }
-  out.social = filledDays > 0 ? round2(socialEach) : 0;
+  out.social = hasBook ? round2(socialEach) : 0;
   out.net = round2(out.total - out.social);
   return out;
 }
@@ -1899,7 +1955,8 @@ function computeYear(db, year) {
     var ym = dk(yr, mon, 1).slice(0, 7);
     var cur = computeMonth(db, ym);
     out.months.push(cur);
-    if (cur.filledDays > 0) { out.paidMonths++; }
+    /* 与 computeMonth 的「经手过才算数」同一口径：只标记核对、没日记录的月份也计薪扣保 */
+    if (cur.filledDays > 0 || cur.checked) { out.paidMonths++; }
     if (cur.checked) { out.checkedMonths++; }
     out.workdays += cur.workdays;
     out.actual += cur.actual;
@@ -1935,7 +1992,7 @@ function computeYear(db, year) {
   out.total = round2(PAY_ITEMS.reduce(function (sum, it) {
     return sum + (out[it.key] || 0);
   }, 0));
-  /* 全年按有记录的月份数 × 设置里的五险一金，和月度「没记账就不扣」同一口径 */
+  /* 全年按经手过的月份数（有日记录或已核对）× 设置里的五险一金，和月度口径一致 */
   var socialYearEach = parseFloat(db.settings.socialMonthly);
   if (!isFinite(socialYearEach) || socialYearEach < 0) { socialYearEach = NET_PAY.socialMonthly; }
   out.social = round2(socialYearEach * out.paidMonths);
@@ -2202,6 +2259,7 @@ return {
   syncBaseForward: syncBaseForward,
   syncRateForward: syncRateForward,
   syncTierForward: syncTierForward,
+  syncNightForward: syncNightForward,
   ratesOf: ratesOf,
   rateName: rateName,
   priceOf: priceOf,
@@ -2332,6 +2390,8 @@ function monthRate(ym){return Core.monthRate(DB, ym);}
 function syncBaseForward(value,today){return Core.syncBaseForward(DB, value, today);}
 function syncRateForward(value,today){return Core.syncRateForward(DB, value, today);}
 function syncTierForward(id,value,today){return Core.syncTierForward(DB, id, value, today);}
+/* 晚修改时长/金额：与基本工资、课时单价同一条规则，当月及以后解冻月份跟着改，已核对不动 */
+function syncNightForward(fee,hours,today){return Core.syncNightForward(DB, fee, hours, today);}
 function bulkLessonStep(current,delta,cap){return Core.bulkLessonStep(current, delta, cap);}
 
 /* 课时档位：默认档（正课）的价格仍由 settings.rate 管，其余档放 settings.rates。
@@ -3677,7 +3737,7 @@ function renderSumYear(){
     +'<div class="sum-cards">'+cards.map(function(card){
       return '<div class="sum-card"><span class="k">'+esc(card[0])+'</span><span class="v">'+esc(card[1])+'</span></div>';
     }).join('')+'</div></div>';
-  /* 年度应发总览补一句全年估算：只按有记录的月份扣五险一金 */
+  /* 年度应发总览补一句全年估算：只按经手过的月份扣五险一金 */
   if(tab==="pay"&&c.social>0){
     html+='<div class="card"><p class="hint">全年五险一金 ¥'+fmt(c.social)+' 已扣；估算到手 ¥'+fmt(c.net)+'。'+esc(NET_TIP)+'</p></div>';
   }
@@ -4260,14 +4320,14 @@ function renderSet(){
   /* 到手估算的固定扣除项：和课时价不同，它不按月冻结，改完所有月份立刻重算 */
   h+=[
     '<div class="field"><div><label>五险一金（元/月）</label>',
-    '<div class="desc">默认 616，改完全部重算</div></div>',
+    '<div class="desc">默认 616，经手过的月份才扣</div></div>',
     '<input type="number" id="setSocial" min="0" step="0.01" value="',
     (s.socialMonthly==null?NET_PAY.socialMonthly:s.socialMonthly),
     '"></div>'
   ].join('');
-  /* 岗位津贴 / 奖金绩效：默认 0，有记录才计 */
-  h+='<div class="field"><div><label>岗位津贴（元/月）</label><div class="desc">默认 0，有记录才计</div></div><input type="number" id="setPost" min="0" step="0.01" value="'+(s.postAllowance||0)+'"></div>';
-  h+='<div class="field"><div><label>奖金/绩效工资（元/月）</label><div class="desc">默认 0，有记录才计</div></div><input type="number" id="setBonus" min="0" step="0.01" value="'+(s.bonusPay||0)+'"></div>';
+  /* 岗位津贴 / 奖金绩效：默认 0，经手过的月份（有记录或已核对）才计 */
+  h+='<div class="field"><div><label>岗位津贴（元/月）</label><div class="desc">默认 0，经手过的月份才计</div></div><input type="number" id="setPost" min="0" step="0.01" value="'+(s.postAllowance||0)+'"></div>';
+  h+='<div class="field"><div><label>奖金/绩效工资（元/月）</label><div class="desc">默认 0，经手过的月份才计</div></div><input type="number" id="setBonus" min="0" step="0.01" value="'+(s.bonusPay||0)+'"></div>';
   h+='</div>';
   /* ---------- 多档课时单价 ---------- */
   var extraRates=(s.rates||[]).filter(function(r){return r&&r.id&&r.id!=="default";});
@@ -4292,7 +4352,7 @@ function renderSet(){
   h+='</div>';
   h+='<h3>出勤默认值</h3>';
   h+='<div class="fields">';
-  h+='<div class="field"><div><label>法定工作日默认算全天上班</label><div class="desc">没填的日子按上班</div></div><div class="switch'+(s.autoWork?" on":"")+'" data-k="autoWork"></div></div>';
+  h+='<div class="field"><div><label>法定工作日默认算全天上班</label><div class="desc">经手过的月份里，没填的日子按上班</div></div><div class="switch'+(s.autoWork?" on":"")+'" data-k="autoWork"></div></div>';
   h+='<div class="field"><div><label>按课程表自动记课时</label><div class="desc">未来不预填；已核对不动；10 秒可撤销，撤销后不再自动填</div></div><div class="switch'+(s.autoLessons?" on":"")+'" data-k="autoLessons"></div></div>';
   h+='<div class="field"><div><label>入职起算日</label><div class="desc">之前不计出勤和课时</div></div><input type="date" id="setStart" value="'+(s.startDate||"")+'"></div>';
   h+='</div>';
@@ -4309,8 +4369,8 @@ function renderSet(){
   h+='<div class="fields">';
   h+='<div class="field"><div><label>基本工资按出勤折算</label><div class="desc">关闭后不计 ①②，课时费与晚修补贴照算</div></div><div class="switch'+(s.enableBase?" on":"")+'" data-k="enableBase"></div></div>';
   h+='<div class="field"><div><label>课时费</label><div class="desc">按课时数 × 单价计入；关掉不影响晚修监考这项独立补贴</div></div><div class="switch'+(s.enableLesson?" on":"")+'" data-k="enableLesson"></div></div>';
-  h+='<div class="field"><div><label>监考</label><div class="desc">与出勤同价，计入实际出勤天数</div></div><div class="switch'+(s.enableInv?" on":"")+'" data-k="enableInv"></div></div>';
-  h+='<div class="field"><div><label>加班</label><div class="desc">与出勤同价，计入实际出勤天数</div></div><div class="switch'+(s.enableOt?" on":"")+'" data-k="enableOt"></div></div>';
+  h+='<div class="field"><div><label>监考</label><div class="desc">开启后才能记；与出勤同价，计入实际出勤天数</div></div><div class="switch'+(s.enableInv?" on":"")+'" data-k="enableInv"></div></div>';
+  h+='<div class="field"><div><label>加班</label><div class="desc">开启后才能记；与出勤同价，计入实际出勤天数</div></div><div class="switch'+(s.enableOt?" on":"")+'" data-k="enableOt"></div></div>';
   h+='</div>';
   h+='<div style="margin-top:16px"><button class="btn sm" id="applyToCur">把当前参数同步到本月</button> <span class="faint">用于先填设置、后补记录的情况</span></div>';
   h+='</div>';
@@ -4362,9 +4422,13 @@ function renderSet(){
   h+='<button class="btn" id="impJson">导入备份</button>';
   h+='</div>';
   h+='<p class="hint" id="statLine"></p>';
+  /* 口令默认不占整张卡片：「数据存放」里留一个开启入口，已开启才显示下面那张卡 */
+  if(!META.pass){
+    h+='<div class="fields" style="margin-top:14px"><div class="field"><div><label>打开口令（可选）</label><div class="desc">未开启；开启后本机数据加密存放，忘记无法找回</div></div><button class="btn sm" id="setPass">开启</button></div></div>';
+  }
   h+='</div>';
 
-  /* 口令锁默认不占位置；只有已经开启过才显示，保留关闭入口 */
+  /* 口令锁默认不占整张卡片；只有已开启才显示这张卡（保留更换/关闭入口） */
   if(META.pass){
     h+='<div class="card"><h2>打开口令</h2>';
     h+='<p class="muted">已开启，数据加密。</p>';
@@ -4375,7 +4439,7 @@ function renderSet(){
   }
 
   h+='<div class="card"><h2>说明</h2>';
-  h+='<p class="muted">默认出勤：起算日之前不算；法定工作日整天上班；常规周只在普通日子生效。</p>';
+  h+='<p class="muted">默认出勤：起算日之前不算；法定工作日整天上班；常规周只在普通日子生效；只有经手过（有记录或已核对）的月份才计薪，空白月不虚报工资。</p>';
   h+='<p class="muted">课程表按周几、节数、起止周记录；第 1 教学周要填准。</p>';
   h+='<p class="muted">放假表内置 '+Object.keys(HOLIDAYS).sort().join("、")+' 年，其他年份按周一至周五估；可在「放假安排」里补。</p>';
   h+='<p class="muted">计算规则：应发 = ①出勤 + ②超出 + ③课时 + ④晚修 + ⑤岗位津贴 + ⑥奖金/绩效；到手 = 应发 − 设置里的五险一金；个税算不出，误差约 100 元。</p>';
@@ -4432,7 +4496,7 @@ function renderSet(){
       var used=0;
       Object.keys(DB.days).forEach(function(k){if(DB.days[k]&&DB.days[k].rid===id)used++;});
       var msg="删掉「"+r.name+"」这一档？";
-      if(used)msg+="\n\n有 "+used+" 天记录用的是这一档，删掉后这些天改按默认单价（"+(DB.settings.rate||0)+" 元/节）算，工资会跟着变。";
+      if(used)msg+="\n\n有 "+used+" 天记录用的是这一档；删掉后不能再新选它，已记过账的月份按当时冻结价照常算（档位名显示为「已删除档位」）。";
       if(!confirm(msg))return;
       DB.settings.rates=(DB.settings.rates||[]).filter(function(x){return x.id!==id;});
       persist().then(function(){renderSet();toast("已删除");});
@@ -4453,16 +4517,19 @@ function renderSet(){
       toast("已加一档，改个名字和单价");
     });
   });
-  /* 晚修监考的两个价：改完只影响今后的月份，记过账的月份按当时的价格冻着 */
+  /* 晚修监考的两个价：与基本工资/课时单价同一条规则——当月（自然月）及以后已冻结的月份跟着改，
+     更早的月份按当时价格冻着，已核对的月份不动 */
   var nh=$("setNightHours");
   if(nh)nh.addEventListener("change",function(){
     var v=parseFloat(this.value);DB.settings.nightHours=isNaN(v)?0:Math.max(0,v);
-    persist().then(function(){toast("已保存");if(!$("view-sum").hidden)renderSum();});
+    var changed=syncNightForward(null,DB.settings.nightHours);
+    persist().then(function(){toast(changed?"已保存，当月及以后共 "+changed+" 个月同步":"已保存");if(!$("view-sum").hidden)renderSum();});
   });
   var nf=$("setNightFee");
   if(nf)nf.addEventListener("change",function(){
     var v=parseFloat(this.value);DB.settings.nightFee=isNaN(v)?0:Math.max(0,v);
-    persist().then(function(){toast("已保存");if(!$("view-sum").hidden)renderSum();});
+    var changed=syncNightForward(DB.settings.nightFee,null);
+    persist().then(function(){toast(changed?"已保存，当月及以后共 "+changed+" 个月同步":"已保存");if(!$("view-sum").hidden)renderSum();});
   });
   var sm=$("setSocial");
   if(sm)sm.addEventListener("change",function(){

@@ -85,11 +85,13 @@ Page({
   },
 
   /* 忘记口令只能清空重来。记录本身没加密，清掉就没了；
-     所以先给一次「导出备份」的机会，再走二次确认。 */
+     所以先给一次「导出备份」的机会，再走二次确认。
+     必须明说：这一步没验证口令，导出的是明文全量数据——口令锁只防误看，不防导出。 */
   forgot: function () {
     var that = this;
     wx.showActionSheet({
       itemList: ['先导出备份（不清数据）', '清空本机重新开始'],
+      alertText: '忘记口令无法找回。注意：口令锁只防别人随手翻看，账本本身明文存放；没有验证口令也能直接导出完整备份或清空本机。',
       success: function (a) {
         if (a.tapIndex === 0) { that.exportBeforeClear(); return; }
         if (a.tapIndex !== 1) { return; }
@@ -125,15 +127,19 @@ Page({
   /* 清库前先把明文数据导出去：口令忘了不代表账本也得一起丢 */
   exportBeforeClear: function () {
     store.exportBackup(store.load()).then(function (msg) {
+      if (msg === store.CANCEL_MSG) {
+        wx.showToast({ title: msg, icon: 'none' });
+        return;
+      }
       wx.showModal({
         title: '备份已导出',
-        content: msg + '。确认文件已经保存好之后，再回来清空本机数据。',
+        content: '这是未加密的明文备份。' + msg + '。确认文件已经保存好之后，再回来清空本机数据。',
         showCancel: false
       });
-    }).catch(function () {
+    }).catch(function (err) {
       wx.showModal({
         title: '导出失败',
-        content: '当前客户端不支持导出文件。建议换一个客户端导出，或先把记录手工抄下来，再清空。',
+        content: (err && err.message) || '导出失败。建议换一个客户端导出，或先把记录手工抄下来，再清空。',
         showCancel: false
       });
     });

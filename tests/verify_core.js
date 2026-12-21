@@ -435,6 +435,16 @@ eq('parseCourses 默认周次', [1, 16, 12, 20],
   const mx = core.parseHolidayJson(pack(D26.concat([['2027-01-01', 1], ['bad-date', 1]]), 2026), 2026);
   eq('解析·跨年与坏日期被跳过', mx.skipped, 2);
   eq('解析·跳过不影响正常段', mx.off.length, 7);
+  /* 格式对但日子不存在（2027-02-30 / 2027-13-40）也要按坏日期跳过，不能真落进日历 */
+  const badDays = core.parseHolidayJson(JSON.stringify({ year: 2027, days: [
+    { date: '2027-02-30', isOffDay: true }, { date: '2027-13-40', isOffDay: true },
+    { date: '2027-02-28', isOffDay: true }
+  ] }), 2027);
+  eq('解析·不存在的日期被跳过', badDays.skipped, 2);
+  eq('解析·真日期照常并段', badDays.off, [['2027-02-28', '2027-02-28']]);
+  eq('校验·validYmd 真日期函数',
+    [core.validYmd('2028-02-29'), core.validYmd('2027-02-29'), core.validYmd('2027-13-01'), core.validYmd('bad')],
+    [true, false, false, false]);
 
   const seg = core.parseHolidayJson(pack([['2027-03-01', 1], ['2027-03-02', 1], ['2027-03-03', 1], ['2027-03-05', 1]], 2027), 2027);
   eq('解析·连续日并段、断开另起', seg.off, [['2027-03-01', '2027-03-03'], ['2027-03-05', '2027-03-05']]);
@@ -464,6 +474,10 @@ eq('parseCourses 默认周次', [1, 16, 12, 20],
   eq('粘贴·空的拒绝', core.parseHolidayPacket(JSON.stringify({ year: 2027, off: [], work: [] })).ok, false);
   eq('粘贴·非 JSON 拒绝', core.parseHolidayPacket('春节 2 月 6 日到 12 日').ok, false);
   eq('粘贴·两版同判空', ctx.parseHolidayPacket('{}').err, core.parseHolidayPacket('{}').err);
+  const bx = core.parseHolidayPacket(JSON.stringify({
+    year: 2027, off: [['2027-02-30', '2027-03-01']], work: [['2027-02-29', '2027-02-29']]
+  }), 0);
+  eq('粘贴·不存在的日期整份不认', bx.ok, false);
 
   /* 落库之后要真的影响判定 */
   const db = core.blankDB();
@@ -712,22 +726,40 @@ eq('parseCourses 默认周次', [1, 16, 12, 20],
   });
   const g = core.blankDB();
   const gm = core.computeMonth(g, '2026-11');
-  eq('默认推算·空库整月都被标出来', gm.ghostDays, gm.workdays);
-  const g2 = ctx.normalize(core.blankDB());
+  eq('默认推算·空白月不计薪也不标待确认', [gm.ghostDays, gm.actual, gm.total], [0, 0, 0]);
+  core.setRecord(g, '2026-11-02', 'work', 'work', 0, '');
+  const gm2 = core.computeMonth(g, '2026-11');
+  eq('默认推算·经手过的月份其余工作日都标出来', gm2.ghostDays, gm2.workdays - 1);
+  const g2 = ctx.normalize(JSON.parse(JSON.stringify(g)));
   ctx.DB = g2;
-  eq('默认推算·两版一致', ctx.computeMonth('2026-11').ghostDays, gm.ghostDays);
+  eq('默认推算·两版一致', ctx.computeMonth('2026-11').ghostDays, gm2.ghostDays);
   eq('档位·删掉的档位不再伪装成正课', core.rateName(g, 'gone'), '已删除档位');
+  eq('清洗·课程表里的 null / 脏项被过滤',
+    core.normalize({ courses: [null, 'x', { name: '语文', weekday: 1, lessons: 2 }] }).courses.length, 1);
 }
 
 /* ---------- 10.7 口径：全勤只拿基本工资，课时费只来自真记的课时 ---------- */
 {
   const q = core.blankDB();
+  q.settings.baseSalary = 6000;
+  q.settings.rate = 100;
   const qm = core.computeMonth(q, '2026-11');
-  eq('口径·默认全勤只给基本工资', [qm.lessons, qm.lessonFee, qm.total], [0, 0, qm.base]);
+  /* 没经手过的空白月：只有默认推算的全勤，不算钱也不算待确认，避免年度虚报工资 */
+  eq('口径·空白月份不产生出勤和工资', [qm.actual, qm.basePart, qm.lessonFee, qm.total, qm.ghostDays], [0, 0, 0, 0, 0]);
   core.setRecord(q, '2026-11-03', 'work', 'work', 0, '');
-  eq('口径·只记出勤没有课时费', core.computeMonth(q, '2026-11').lessonFee, 0);
+  const q1 = core.computeMonth(q, '2026-11');
+  eq('口径·经手过的月份默认全勤只给基本工资', [q1.actual, q1.lessons, q1.lessonFee, q1.total], [21, 0, 0, 6000]);
+  eq('口径·只记出勤没有课时费', q1.lessonFee, 0);
   core.setRecord(q, '2026-11-04', 'work', 'work', 2, '');
   eq('口径·记 2 节才有 2 节的钱', core.computeMonth(q, '2026-11').lessonFee, 2 * core.monthRate(q, '2026-11'));
+  /* 只标记「已核对」没写日记录：也算经手过，按全勤计薪并扣五险一金，和年度 paidMonths 一致 */
+  const qc = core.normalize(core.blankDB());
+  qc.settings.baseSalary = 6000;
+  core.monthP(qc, '2026-11').checked = true;
+  core.freezeMonth(qc, '2026-11');
+  const qcm = core.computeMonth(qc, '2026-11');
+  eq('口径·只标记核对的月份按全勤计薪并扣五险一金',
+    [qcm.actual, qcm.total, qcm.social > 0], [21, 6000, true]);
 }
 
 /* ---------- 10.8 手工导入放假安排：自动工作日重算，手填值保留 ---------- */
@@ -982,7 +1014,7 @@ eq('parseCourses 默认周次', [1, 16, 12, 20],
   eq('哨兵·core.js 里没有落到测试之外的函数', uncovered, []);
   eq('哨兵·白名单里的函数确实都导出了',
     MP_ONLY.filter(n => typeof core[n] !== 'function').length, 0);
-  eq('哨兵·转发层数量（少一个说明 HTML 被手改过）', forwarded.size, 66);
+  eq('哨兵·转发层数量（少一个说明 HTML 被手改过）', forwarded.size, 67);
   /* 内部函数（table / customOf / inSpan / toHalf / dateNum 等）没进 module.exports，
      但确实在 core.js 里、也被 CORE bundle 导出了，所以按源码函数清单判，不按导出对象判。 */
   eq('哨兵·转发层没有指向不存在的函数',
@@ -1004,7 +1036,7 @@ eq('parseCourses 默认周次', [1, 16, 12, 20],
   eq('小程序专属·dowLabel', core.dowLabel('2026-10-21'), '三');
 
   const hol = core.blankDB();
-  eq('小程序专属·holidayOf 自动建表', core.holidayOf(hol, 2027), { off: [], work: [] });
+  eq('小程序专属·holidayOf 只读不建表', [core.holidayOf(hol, 2027), hol.settings.holidays], [{ off: [], work: [] }, undefined]);
   eq('小程序专属·addHolidaySpan 起止颠倒会纠正',
     (core.addHolidaySpan(hol, 2027, 'off', '2027-02-12', '2027-02-06'), hol.settings.holidays['2027'].off[0]),
     ['2027-02-06', '2027-02-12']);
@@ -1143,10 +1175,16 @@ eq('parseCourses 默认周次', [1, 16, 12, 20],
   const nov = core.computeMonth(db, '2026-11');
   eq('年度·12 个月都算到', yc.months.length, 12);
   eq('年度·有记录的月份数=2', yc.paidMonths, 2);
-  /* 空月份按「默认全勤」也会算出勤和工资（项目既有口径），所以期望必须是 12 个月全加 */
+  /* 空白月不再按默认全勤计薪（口径已统一：经手过才算数），所以总额就是 12 个月之和 */
   const sumOf = function (key) {
     return core.round2(yc.months.reduce(function (s, m) { return s + (m[key] || 0); }, 0));
   };
+  eq('年度·空白月不计薪',
+    yc.months.filter(function (m) { return m.ym !== '2026-10' && m.ym !== '2026-11'; })
+      .every(function (m) { return m.total === 0 && m.actual === 0 && m.ghostDays === 0; }), true);
+  eq('年度·没记过账的年份不虚报',
+    [core.computeYear(db, 2027).total, core.computeYear(db, 2027).actual,
+      core.computeYear(db, 2027).ghostDays, core.computeYear(db, 2027).paidMonths], [0, 0, 0, 0]);
   eq('年度·课时=12 月之和', yc.lessons, yc.months.reduce(function (s, m) { return s + m.lessons; }, 0));
   eq('年度·晚修=12 月之和', yc.nightCount, yc.months.reduce(function (s, m) { return s + m.nightCount; }, 0));
   eq('年度·①=12 月之和', yc.basePart, sumOf('basePart'));
@@ -1191,6 +1229,40 @@ eq('parseCourses 默认周次', [1, 16, 12, 20],
   ctx.DB.months['2026-12'].base = 8000;
   eq('工资同步·HTML版当月改新值', ctx.syncBaseForward(9000, '2026-11-20'), 2);
   eq('工资同步·HTML版历史不动', ctx.DB.months['2026-10'].base, 8000);
+}
+
+/* ---------- 同步当月及以后：已核对的月份是定稿，跳过不动；晚修同规则 ---------- */
+{
+  const db = core.normalize(core.blankDB());
+  db.months['2026-11'] = { base: 8000, rate: 100, rates: { eve: 80 }, night: { fee: 10, hours: 2 } };
+  db.months['2026-12'] = { base: 8000, rate: 100, rates: { eve: 80 }, night: { fee: 10, hours: 2 }, checked: true };
+  db.months['2027-01'] = { base: 8000, rate: 100, rates: { eve: 80 }, night: { fee: 10, hours: 2 } };
+  eq('同步·已核对月份跳过（基本工资）',
+    [core.syncBaseForward(db, 9000, '2026-11-20'), db.months['2026-11'].base,
+      db.months['2026-12'].base, db.months['2027-01'].base], [2, 9000, 8000, 9000]);
+  eq('同步·已核对月份跳过（课时单价）',
+    [core.syncRateForward(db, 120, '2026-11-20'), db.months['2026-12'].rate, db.months['2027-01'].rate],
+    [2, 100, 120]);
+  eq('同步·已核对月份跳过（档位价）',
+    [core.syncTierForward(db, 'eve', 88, '2026-11-20'), db.months['2026-12'].rates.eve, db.months['2027-01'].rates.eve],
+    [2, 80, 88]);
+  eq('同步·已核对月份跳过（晚修金额）',
+    [core.syncNightForward(db, 15, null, '2026-11-20'), db.months['2026-12'].night.fee, db.months['2027-01'].night.fee],
+    [2, 10, 15]);
+  eq('同步·晚修改时长只动 hours',
+    [core.syncNightForward(db, null, 3, '2026-11-20'), db.months['2026-11'].night.hours,
+      db.months['2026-11'].night.fee, db.months['2026-12'].night.hours], [2, 3, 15, 2]);
+  eq('同步·晚修重跑不再计数', core.syncNightForward(db, 15, 3, '2026-11-20'), 0);
+  db.months['2026-10'] = { night: { fee: 10, hours: 2 } };
+  eq('同步·晚修不回改历史月',
+    [core.syncNightForward(db, 20, 4, '2026-11-20'), db.months['2026-10'].night.fee, db.months['2026-10'].night.hours],
+    [2, 10, 2]);
+  /* 两版转发层一致：晚修改金额同步当月及以后 */
+  ctx.DB = JSON.parse(JSON.stringify(db));
+  ctx.DB.months['2026-11'].night = { fee: 10, hours: 2 };
+  ctx.DB.months['2027-01'].night = { fee: 10, hours: 2 };
+  eq('同步·HTML版晚修改金额一致', ctx.syncNightForward(25, null, '2026-11-20'), 2);
+  eq('同步·HTML版晚修已核对不动', ctx.DB.months['2026-12'].night.fee, 10);
 }
 
 console.log('\n通过 ' + pass + ' 项，失败 ' + fail + ' 项；逐日核对 ' + dayChecked + ' 天');

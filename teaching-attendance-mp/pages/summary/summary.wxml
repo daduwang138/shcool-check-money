@@ -13,7 +13,7 @@
   </view>
   <view class="topbar" wx:else>
     <view class="nav" bindtap="prevYear" hover-class="nav-hover" aria-label="上一年">‹</view>
-    <picker mode="date" fields="year" value="{{yearLabel}}" bindchange="pickYear">
+    <picker mode="date" fields="year" value="{{yearVal}}" bindchange="pickYear">
       <view class="mon">{{yearLabel}}<text class="caret">▾</text></view>
     </picker>
     <view class="nav" bindtap="nextYear" hover-class="nav-hover" aria-label="下一年">›</view>
@@ -207,6 +207,6 @@
     <text>「复制工资核对单」把出勤、课时、应发拼成一段话，可直接粘给财务或发给自己，和电脑版复制的内容一字不差。</text>
   </view>
   <view class="tips">
-    <text>导出的 CSV 用 Excel / WPS 直接打开，含月度汇总与每日明细两段；可选本月、近三个月、今年或全部记录。手机端会生成文件并转为「发送给聊天」，存到文件传输助手后可在电脑上使用。</text>
+    <text>导出的 CSV 用 Excel / WPS 直接打开，含月度汇总与每日明细两段；可选当前查看月、近三个月、今年或全部记录（当前查看月按上方正在看的月份，其余按今天算）。手机端会生成文件并转为「发送给聊天」，存到文件传输助手后可在电脑上使用。</text>
   </view>
 </view>

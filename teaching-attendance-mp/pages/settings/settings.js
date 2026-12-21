@@ -157,21 +157,26 @@ Page({
 
   /* ---------- 晚修监考 ---------- */
   /* 学校发的是「2 小时 10 元/次」这种按次补贴，不算课时也不占出勤半天。
-     两个价在设置里改，记过账的月份按当时的价冻着，不追溯改旧账。 */
+     两个价在设置里改，与基本工资/课时单价同一条规则：当月（自然月）及以后已冻结的
+     月份跟着改，更早的月份保持原价（改价不追溯），已核对的月份不动。 */
   setNightHours: function (e) {
     var v = parseFloat(e.detail.value);
     if (isNaN(v) || v < 0) { this.render(); return; }
     this.db.settings.nightHours = v;
-    store.commit();
+    var changed = core.syncNightForward(this.db, null, v);
+    if (!store.commit()) { this.render(); return; }
     this.render();
+    if (changed) { wx.showToast({ title: '当月及以后 ' + changed + ' 个月已同步', icon: 'none' }); }
   },
 
   setNightFee: function (e) {
     var v = parseFloat(e.detail.value);
     if (isNaN(v) || v < 0) { this.render(); return; }
     this.db.settings.nightFee = v;
-    store.commit();
+    var changed = core.syncNightForward(this.db, v, null);
+    if (!store.commit()) { this.render(); return; }
     this.render();
+    if (changed) { wx.showToast({ title: '当月及以后 ' + changed + ' 个月已同步', icon: 'none' }); }
   },
 
   /* 岗位津贴 / 奖金绩效：默认 0；和五险一金一样不按月冻结，改完全部有记录的月份立即重算 */
@@ -259,8 +264,9 @@ Page({
     });
     var content = '删掉「' + (r.name || '档位') + '」这一档？';
     if (used) {
-      content += '有 ' + used + ' 天记录用的是这一档，删掉后这些天改按 ' +
-        (this.db.settings.rate || 0) + ' 元/节算，工资会跟着变。';
+      /* 已记过账的月份把档位价冻在月度快照里（priceOf 优先读快照），删除不会改旧账，
+         这里照实说明，别写成「改按默认单价算」让人以为工资会变 */
+      content += '有 ' + used + ' 天记录用的是这一档；删掉后不能再新选它，已记过的按当时价照常算（显示为「已删除档位」）。';
     }
     wx.showModal({
       title: '删除档位',
@@ -335,6 +341,13 @@ Page({
     if (typeof wx.nextTick === 'function') { wx.nextTick(back); } else { setTimeout(back, 0); }
   },
 
+  /* 未开启口令锁时整张卡片不占地方，数据卡里这一行是唯一的「开启」入口；
+     点了直接去密码页，设成后回来 onShow 重读 lockOn 再显示整张卡片。 */
+  openLock: function () {
+    if (this.data.lockOn) { return; }
+    this.openPass('set');
+  },
+
   toggleLock: function (e) {
     var want = !!(e.detail && e.detail.value);
     if (want === this.data.lockOn) { return; }
@@ -369,7 +382,9 @@ Page({
             if (!store.commit()) { that.render(); return; }
             that.render();
             var msg = '已合并：新增 ' + r.added + ' 天，更新 ' + r.updated + ' 天';
-            if (r.conflicts) { msg += '，' + r.conflicts + ' 天两边不一致（按修改时间取较新）'; }
+            if (r.conflicts) {
+              msg += '，' + r.conflicts + ' 天两边内容不同（逐日比修改时间，本机不旧就保留本机）';
+            }
             if (r.future) { msg += '；' + r.future + ' 天时间戳超前，已按本机为准'; }
             wx.showToast({ title: msg, icon: 'none' });
           } else if (res.tapIndex === 1) {
