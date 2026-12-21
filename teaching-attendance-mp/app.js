@@ -3,7 +3,7 @@ var lock = require('./utils/lock.js');
 App({
   globalData: {
     appName: '考勤记账本-个人版',
-    version: '1.2.6'
+    version: '1.4.0'
   },
   /* 切到后台超过 5 分钟，回来要求重新输口令；不然「打开过就一直开着」等于没锁 */
   onHide: function () {
