@@ -589,7 +589,8 @@ Page({
       wx.showToast({ title: '设置里关掉了「' + (st === 'inv' ? '监考' : '加班') + '」，不能记', icon: 'none' });
       return;
     }
-    this._bulkPatch({ st: st });
+    /* 监考 / 请假不算上课：选了就把课时显示成 0，写入时也会被强制归零 */
+    this._bulkPatch(st === 'inv' || st === 'leave' ? { st: st, les: 0 } : { st: st });
   },
   /* 批量课时步进：null=不改 → + 得 2 / − 得 0，之后 ±2，夹 0~20 */
   /* 按钮传方向 ±1，这里 ×2 成实际增量（和单日 stepLesson 一致）；
@@ -697,6 +698,8 @@ Page({
       wx.showToast({ title: '设置里关掉了「' + (st === 'inv' ? '监考' : '加班') + '」，不能记', icon: 'none' });
       return false;
     }
+    /* 整片套用监考 / 请假：这两类不算上课，课时无论面板里选了几节都按 0 写 */
+    if (st === 'inv' || st === 'leave') { les = 0; }
     keys = keys.filter(function (k) { return !core.preStart(db, k); });
     if (!keys.length) {
       wx.showToast({ title: '这些天都在起算日之前，没有可改的', icon: 'none' });
@@ -976,8 +979,14 @@ Page({
     var s = this.data.sheet;
     if (!s || !s.key) { return; }
     var note = (this._note === undefined ? s.note : this._note) || '';
+    /* 上午下午都是监考/请假（或另一半天空着）时，这天没上课，课时按 0 落账；
+       半天监考 + 半天上课的记录不受影响，原来几节还是几节 */
+    var av = s.am || '', pv = s.pm || '';
+    var noClass = ((av === 'inv' || av === 'leave') && (pv === 'inv' || pv === 'leave' || pv === '')) ||
+      ((pv === 'inv' || pv === 'leave') && (av === 'inv' || av === 'leave' || av === ''));
+    var les = noClass ? 0 : s.lessons;
     this._beginUndo(this._sheetBatch, s.key.slice(0, 7));
-    core.setRecord(this.db, s.key, s.am, s.pm, s.lessons, note, undefined, s.rid, s.night);
+    core.setRecord(this.db, s.key, av, pv, les, note, undefined, s.rid, s.night);
     if (!store.commit()) {
       this._undo = null;
       this.render();

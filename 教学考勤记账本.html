@@ -3396,6 +3396,8 @@ function undoApply(){
 }
 /* 把一组日期整体设为某个状态；les: null=不改课时，0=清零，正数=设为该节数 */
 function applyKeys(keys,am,pm,les,quiet){
+  /* 整片套用监考 / 请假：不算上课，课时不管选了几节都按 0 写 */
+  if((am==="inv"&&pm==="inv")||(am==="leave"&&pm==="leave"))les=0;
   var lessonTouched=(les!=null),clearLes=(les===0);
   keys=keys.filter(function(k){return !preStart(k);});
   if(!keys.length)return false;
@@ -3642,6 +3644,11 @@ function saveEditor(close){
   var key=EDIT, ym=key.slice(0,7);
   var am=$("mAm").querySelector(".opt.active"), pm=$("mPm").querySelector(".opt.active");
   var lessons=parseInt($("mLessons").textContent,10)||0;
+  /* 上午下午都是监考/请假（或另一半天空着）时没上课，课时按 0 存；
+     半天监考 + 半天上课照旧，原来几节还是几节 */
+  var av=am?am.dataset.v:"",pv=pm?pm.dataset.v:"";
+  if(((av==="inv"||av==="leave")&&(pv==="inv"||pv==="leave"||pv===""))||
+     ((pv==="inv"||pv==="leave")&&(av==="inv"||av==="leave"||av==="")))lessons=0;
   var note=$("mNote").value.trim();
   var rb=$("mRate");
   var rid=(lessons>0&&rb&&rb.querySelector(".opt.active"))?rb.querySelector(".opt.active").getAttribute("data-r"):"";
@@ -5147,6 +5154,8 @@ function bindEvents(){
     var b=e.target.closest("[data-st]");if(!b)return;
     e.stopPropagation();
     BK.state=b.dataset.st;
+    /* 监考 / 请假不算上课：选了就把批量课时显示成 0，写入时也会强制归零 */
+    if(BK.state==="inv"||BK.state==="leave"){BK.les=0;syncBkLes();}
     Array.prototype.forEach.call($("bkState").children,function(c){c.classList.toggle("active",c===b);});
   });
   /* 批量课时步进：null→+得2/−得0，之后±2，夹0~20；与出勤状态完全独立 */

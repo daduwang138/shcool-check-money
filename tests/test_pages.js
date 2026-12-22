@@ -397,6 +397,7 @@ ok(bcal.data.selKeys.join(',') === '2026-11-09,2026-11-10,2026-11-11,2026-11-12'
 bcal.applySel({ currentTarget: { dataset: { st: 'inv' } } });
 const inv9 = current().days['2026-11-09'], inv12 = current().days['2026-11-12'];
 ok(inv9 && inv9.am === 'inv' && inv9.pm === 'inv', '整片套用监考（上午下午都设）', JSON.stringify(inv9));
+ok(inv9 && inv9.lessons === 0, '套用监考时课时默认 4 也被强制归零', JSON.stringify(inv9));
 ok(inv12 && inv12.pm === 'inv', '选区末端的格子同样被套用');
 ok(bcal.data.sel === false && !bcal.data.selKeys.length, '套用后自动退出选择模式');
 ok(!!bcal.data.undo, '批量套用后弹出撤销条');
@@ -564,7 +565,7 @@ const bcalL = makePage('calendar');
 bcalL.onLoad();
 bcalL.setData({
   bulk: Object.assign({}, bcalL.data.bulk, {
-    from: '2026-11-02', to: '2026-11-06', wd: [1, 2, 3, 4, 5], st: 'inv', les: 4
+    from: '2026-11-02', to: '2026-11-06', wd: [1, 2, 3, 4, 5], st: 'work', les: 4
   })
 });
 bcalL._bulkRefresh(bcalL.data.bulk);
@@ -574,6 +575,36 @@ const ldb = core.normalize(current());
   ok(ldb.days[k] && ldb.days[k].lessons === 4 && ldb.days[k].lset === true,
     '批量·课时设为4 ' + k, JSON.stringify(ldb.days[k]));
 });
+/* 批量设置里选监考 / 请假：课时框显示 0，写入也强制 0 */
+const bcalNoClass = makePage('calendar');
+bcalNoClass.onLoad();
+bcalNoClass.openBulk();
+bcalNoClass.setData({ bulk: Object.assign({}, bcalNoClass.data.bulk, {
+  from: '2026-11-02', to: '2026-11-02', wd: [1], les: 6
+}) });
+bcalNoClass.pickBulkSt({ currentTarget: { dataset: { st: 'leave' } } });
+ok(bcalNoClass.data.bulk.les === 0, '批量选「请假」后课时框显示 0', String(bcalNoClass.data.bulk.les));
+bcalNoClass.applyBulk();
+const leaveDay = core.normalize(current()).days['2026-11-02'];
+ok(leaveDay && leaveDay.am === 'leave' && leaveDay.pm === 'leave' && leaveDay.lessons === 0,
+  '批量请假时课时按 0 落账', JSON.stringify(leaveDay));
+/* 单日面板：整天监考/请假课时归零，半天监考 + 半天上课照旧 */
+reset();
+seedDb();
+const sdCal = makePage('calendar');
+sdCal.onLoad();
+sdCal.openSheet('2026-11-09');
+sdCal._patchSheet({ 'sheet.lessons': 4 });
+sdCal.pickHalf({ currentTarget: { dataset: { which: 'am', v: 'inv' } } });
+sdCal.pickHalf({ currentTarget: { dataset: { which: 'pm', v: 'inv' } } });
+sdCal.saveSheet();
+ok(core.normalize(current()).days['2026-11-09'].lessons === 0, '单日整天监考课时归零');
+sdCal.openSheet('2026-11-10');
+sdCal._patchSheet({ 'sheet.lessons': 4 });
+sdCal.pickHalf({ currentTarget: { dataset: { which: 'am', v: 'inv' } } });
+sdCal.saveSheet();
+ok(core.normalize(current()).days['2026-11-10'].lessons === 4, '半天监考 + 半天上课保留课时');
+
 /* null=不改：原有课时保留 */
 const bcalN = makePage('calendar');
 bcalN.onLoad();
